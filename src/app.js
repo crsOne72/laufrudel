@@ -1,0 +1,228 @@
+import config from '../firebase-config.js';
+import { createStore } from './store.js';
+import { readFile } from './importer.js';
+import {
+  cleanRun, cleanChallenge, sameActivity, byNewest, progress, hmSeries, weeklyKm, monday,
+  KINDS, today, add, fmtDate, km, clock, pace, seconds
+} from './model.js';
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const app = $('#app'), modal = $('#modal');
+
+const state = { store: null, user: null, allowed: false, profiles: {}, runs: [], challenges: [] };
+const nameOf = uid => state.profiles[uid]?.name || 'Unbekannt';
+const isMine = x => x.owner === state.user?.uid;
+
+function notice(text, bad = false) {
+  const n = $('#notice'); n.textContent = text; n.className = bad ? 'bad show' : 'show';
+  clearTimeout(notice.t); notice.t = setTimeout(() => n.className = '', 4000);
+}
+async function guarded(fn) {
+  try { await fn(); } catch (e) { console.error(e); notice(e.message || String(e), true); }
+}
+function openModal(title, html) { $('#modalTitle').textContent = title; $('#body').innerHTML = html; modal.showModal(); }
+const closeModal = () => modal.close();
+
+// ---------- Laden ----------
+async function reload() {
+  const [profiles, runs, challenges] = await Promise.all([state.store.profiles(), state.store.runs(), state.store.challenges()]);
+  Object.assign(state, { profiles, runs: runs.sort(byNewest), challenges });
+  render();
+}
+
+// ---------- Ansichten ----------
+const views = { feed: viewFeed, challenges: viewChallenges, konto: viewAccount };
+const route = () => (location.hash.slice(1) || 'feed');
+
+function render() {
+  const r = route();
+  document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('active', b.dataset.nav === r));
+  $('#mode').textContent = state.store?.mode === 'cloud' ? 'Rudel-Modus (Firebase)' : 'Probemodus: nur dieser Browser';
+  if (!state.user || !state.allowed) return viewAccount();
+  (views[r] || viewFeed)();
+}
+
+function runCard(r) {
+  return `<li class="run">
+    <div class="who">${esc(nameOf(r.owner))}</div>
+    <div class="what"><strong>${km(r.km)} km</strong> · ${clock(r.duration)} · ${pace(r)}${r.hr ? ` · ♥ ${r.hr}` : ''}</div>
+    <div class="when">${fmtDate(r.date, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })} <span class="tag">${esc(r.source)}</span></div>
+    ${r.note ? `<div class="note">${esc(r.note)}</div>` : ''}
+    ${isMine(r) ? `<button class="link" data-del-run="${esc(r.id)}">löschen</button>` : ''}
+  </li>`;
+}
+
+function viewFeed() {
+  const mine = state.runs.filter(isMine);
+  const thisWeek = weeklyKm(mine)[monday(today())] || 0;
+  app.innerHTML = `
+    <section class="bar">
+      <div><h1>Lauf-Feed</h1><p class="muted">Diese Woche: <strong>${km(thisWeek)} km</strong> · ${mine.length} eigene Läufe gesamt</p></div>
+      <div class="actions">
+        <button class="primary" id="addRun">Lauf eintragen</button>
+        <label class="button">Datei importieren<input type="file" id="file" accept=".fit,.tcx,.gpx,.csv" hidden></label>
+      </div>
+    </section>
+    ${state.runs.length ? `<ul class="feed">${state.runs.map(runCard).join('')}</ul>`
+      : `<p class="empty">Noch keine Läufe. Trag deinen ersten Lauf ein oder importiere eine Garmin-Datei (FIT, TCX, GPX oder die Aktivitäten-CSV aus Garmin Connect).</p>`}`;
+  $('#addRun').onclick = manualDialog;
+  $('#file').onchange = e => guarded(() => importDialog(e.target.files[0]));
+  app.querySelectorAll('[data-del-run]').forEach(b => b.onclick = () => guarded(async () => {
+    if (!confirm('Diesen Lauf löschen?')) return;
+    await state.store.deleteRun(b.dataset.delRun); notice('Lauf gelöscht.'); await reload();
+  }));
+}
+
+function manualDialog() {
+  openModal('Lauf eintragen', `<form id="runForm" class="form">
+    <label>Datum<input type="date" name="date" value="${today()}" required></label>
+    <label>Distanz (km)<input name="km" inputmode="decimal" placeholder="10,5" required></label>
+    <label>Dauer<input name="duration" placeholder="52:30 oder 1:52:30"></label>
+    <label>Notiz<input name="note" maxlength="500" placeholder="optional"></label>
+    <button class="primary">Speichern</button></form>`);
+  $('#runForm').onsubmit = e => {
+    e.preventDefault();
+    guarded(async () => {
+      const f = new FormData(e.target);
+      const run = cleanRun({ date: f.get('date'), km: String(f.get('km')).replace(',', '.'), duration: seconds(f.get('duration')), note: f.get('note'), source: 'manuell' });
+      await state.store.saveRun(run); closeModal(); notice('Lauf gespeichert.'); await reload();
+    });
+  };
+}
+
+async function importDialog(file) {
+  if (!file) return;
+  const { runs, skipped } = await readFile(file);
+  const mine = state.runs.filter(isMine);
+  const fresh = runs.filter(r => !mine.some(m => sameActivity(m, r) || (!r.start && m.date === r.date && Math.abs(m.km - r.km) < 0.05)));
+  const dupes = runs.length - fresh.length;
+  openModal('Import prüfen', `
+    <p>${runs.length} Lauf/Läufe erkannt${dupes ? `, davon ${dupes} schon vorhanden` : ''}${skipped.length ? `. ${skipped.length} Zeile(n) übersprungen (kein Lauf oder unvollständig)` : ''}.</p>
+    ${fresh.length ? `<ul class="preview">${fresh.slice(0, 50).map(r => `<li>${fmtDate(r.date)} · ${km(r.km)} km · ${clock(r.duration)}${r.estimated ? ' (GPS-Schätzung)' : ''}</li>`).join('')}</ul>
+    ${fresh.length > 50 ? `<p class="muted">… und ${fresh.length - 50} weitere</p>` : ''}
+    <button class="primary" id="doImport">${fresh.length} übernehmen</button>` : '<p>Nichts Neues zu übernehmen.</p>'}`);
+  $('#file').value = '';
+  const btn = $('#doImport');
+  if (btn) btn.onclick = () => guarded(async () => {
+    btn.disabled = true;
+    for (const r of fresh) await state.store.saveRun(cleanRun(r));
+    closeModal(); notice(`${fresh.length} Lauf/Läufe importiert.`); await reload();
+  });
+}
+
+function challengeCard(c) {
+  const kind = KINDS[c.kind];
+  const joined = c.participants.includes(state.user.uid);
+  const rows = progress(c, state.runs).map(p => `<li>
+      <span class="who">${esc(nameOf(p.uid))}${p.done ? ' ✓' : ''}</span>
+      <span class="meter"><span style="width:${(p.share * 100).toFixed(1)}%"></span></span>
+      <span class="val">${km(p.value)} / ${km(c.target)} ${kind.unit}</span></li>`).join('');
+  return `<article class="challenge">
+    <h2>${esc(c.title)}</h2>
+    <p class="muted">${fmtDate(c.from, { day: 'numeric', month: 'short', year: 'numeric' })} – ${fmtDate(c.to, { day: 'numeric', month: 'short', year: 'numeric' })} · ${kind.label}${c.minKm ? ` (ab ${km(c.minKm)} km)` : ''} · von ${esc(nameOf(c.owner))}</p>
+    ${c.description ? `<p>${esc(c.description)}</p>` : ''}
+    <ul class="progress">${rows || '<li class="muted">Noch niemand dabei.</li>'}</ul>
+    <div class="actions">
+      ${isMine(c) ? `<button class="link" data-del-ch="${esc(c.id)}">löschen</button>`
+        : `<button data-join="${esc(c.id)}" data-on="${joined ? '' : '1'}">${joined ? 'Aussteigen' : 'Mitmachen'}</button>`}
+    </div></article>`;
+}
+
+function viewChallenges() {
+  const hasHm = state.challenges.some(c => c.kind === 'months' && c.minKm >= 21 && c.from === '2027-01-01');
+  app.innerHTML = `
+    <section class="bar">
+      <div><h1>Challenges</h1><p class="muted">Gemeinsame Ziele im Rudel. Jeder kann eigene anlegen.</p></div>
+      <div class="actions">
+        ${hasHm ? '' : '<button id="hm">12-HM-Serie 2027 anlegen</button>'}
+        <button class="primary" id="newCh">Neue Challenge</button>
+      </div>
+    </section>
+    ${state.challenges.length ? state.challenges.sort((a, b) => a.from.localeCompare(b.from)).map(challengeCard).join('') : '<p class="empty">Noch keine Challenges.</p>'}`;
+  if (!hasHm) $('#hm').onclick = () => guarded(async () => { await state.store.saveChallenge(hmSeries(state.user.uid)); notice('12-HM-Serie angelegt.'); await reload(); });
+  $('#newCh').onclick = challengeDialog;
+  app.querySelectorAll('[data-join]').forEach(b => b.onclick = () => guarded(async () => {
+    await state.store.setParticipation(b.dataset.join, !!b.dataset.on); await reload();
+  }));
+  app.querySelectorAll('[data-del-ch]').forEach(b => b.onclick = () => guarded(async () => {
+    if (!confirm('Diese Challenge für alle löschen?')) return;
+    await state.store.deleteChallenge(b.dataset.delCh); await reload();
+  }));
+}
+
+function challengeDialog() {
+  openModal('Neue Challenge', `<form id="chForm" class="form">
+    <label>Name<input name="title" maxlength="80" required placeholder="z. B. 100 km im Januar"></label>
+    <label>Art<select name="kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}">${v.label} (${v.unit})</option>`).join('')}</select></label>
+    <label>Ziel<input name="target" inputmode="decimal" required placeholder="100"></label>
+    <label>Zählt ab km (optional)<input name="minKm" inputmode="decimal" placeholder="0"></label>
+    <label>Von<input type="date" name="from" value="${today()}" required></label>
+    <label>Bis<input type="date" name="to" value="${add(today(), 30)}" required></label>
+    <label>Beschreibung<textarea name="description" maxlength="500" rows="3"></textarea></label>
+    <button class="primary">Anlegen</button></form>`);
+  $('#chForm').onsubmit = e => {
+    e.preventDefault();
+    guarded(async () => {
+      const f = Object.fromEntries(new FormData(e.target));
+      const c = cleanChallenge({ ...f, target: f.target.replace(',', '.'), minKm: (f.minKm || '0').replace(',', '.'), owner: state.user.uid, participants: [state.user.uid] });
+      await state.store.saveChallenge(c); closeModal(); notice('Challenge angelegt.'); await reload();
+    });
+  };
+}
+
+function viewAccount() {
+  const s = state.store;
+  if (!s) { app.innerHTML = '<p class="empty">Lädt …</p>'; return; }
+  if (s.mode === 'cloud' && !state.user) {
+    app.innerHTML = `<section class="card narrow"><h1>Anmelden</h1>
+      <p class="muted">Laufrudel ist ein geschlossener Kreis. Zugang gibt es nur per Einladung.</p>
+      <form id="login" class="form">
+        <label>E-Mail<input type="email" name="email" autocomplete="username" required></label>
+        <label>Passwort<input type="password" name="password" autocomplete="current-password" required></label>
+        <button class="primary">Anmelden</button> <button type="button" class="link" id="reset">Passwort vergessen</button>
+      </form></section>`;
+    $('#login').onsubmit = e => { e.preventDefault(); const f = new FormData(e.target); guarded(() => s.login(f.get('email'), f.get('password'))); };
+    $('#reset').onclick = () => guarded(async () => { const m = $('[name=email]').value; if (!m) throw Error('Bitte zuerst die E-Mail eintragen.'); await s.resetPassword(m); notice('E-Mail zum Zurücksetzen verschickt.'); });
+    return;
+  }
+  if (s.mode === 'cloud' && !state.allowed) {
+    app.innerHTML = `<section class="card narrow"><h1>Noch nicht freigeschaltet</h1>
+      <p>Dein Konto ist angemeldet, aber noch nicht im Rudel. Schick diese Kennung an Christian:</p>
+      <p><code>${esc(state.user.uid)}</code></p><button id="out">Abmelden</button></section>`;
+    $('#out').onclick = () => guarded(() => s.logout());
+    return;
+  }
+  const name = state.profiles[state.user.uid]?.name || '';
+  app.innerHTML = `<section class="card narrow"><h1>Konto</h1>
+    <p class="muted">${s.mode === 'cloud' ? `Angemeldet als ${esc(state.user.email)}` : 'Probemodus: Deine Daten bleiben nur in diesem Browser. Für das gemeinsame Rudel wird Firebase eingerichtet (siehe README).'}</p>
+    <form id="profile" class="form"><label>Anzeigename im Rudel<input name="name" maxlength="40" value="${esc(name)}" required></label><button class="primary">Speichern</button></form>
+    <h2>Garmin</h2><p class="muted">Der Abruf über die Garmin Personal API mit deinem eigenen Schlüssel kommt im nächsten Schritt. Bis dahin: Datei-Import im Feed.</p>
+    ${s.mode === 'local' ? '<button id="export">Daten als JSON sichern</button>' : '<button id="out">Abmelden</button>'}
+  </section>`;
+  $('#profile').onsubmit = e => { e.preventDefault(); guarded(async () => { const n = new FormData(e.target).get('name').trim(); if (!n) throw Error('Bitte einen Namen angeben.'); await s.setProfile(n); notice('Gespeichert.'); await reload(); }); };
+  if ($('#out')) $('#out').onclick = () => guarded(() => s.logout());
+  if ($('#export')) $('#export').onclick = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(s.exportAll(), null, 2)], { type: 'application/json' }));
+    a.download = `laufrudel-${today()}.json`; a.click();
+  };
+}
+
+// ---------- Start ----------
+document.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => { location.hash = b.dataset.nav; });
+$('#close').onclick = closeModal;
+addEventListener('hashchange', render);
+
+guarded(async () => {
+  render();
+  state.store = await createStore(config);
+  state.store.onUser(user => guarded(async () => {
+    state.user = user;
+    state.allowed = user ? await state.store.isAllowed(user.uid) : false;
+    if (state.allowed) {
+      await reload();
+      if (!state.profiles[user.uid]) { location.hash = 'konto'; notice('Willkommen! Bitte zuerst einen Anzeigenamen festlegen.'); }
+    } else render();
+  }));
+});

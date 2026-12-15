@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1f3b2d">
+  <title>Laufrudel</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="#feed"><span aria-hidden="true">🐺</span> Laufrudel</a>
+    <nav aria-label="Hauptnavigation">
+      <button data-nav="feed">Feed</button>
+      <button data-nav="challenges">Challenges</button>
+      <button data-nav="konto">Konto</button>
+    </nav>
+  </header>
+  <main id="app"></main>
+  <dialog id="modal"><div class="dialoghead"><h2 id="modalTitle"></h2><button id="close" aria-label="Schließen">×</button></div><div id="body"></div></dialog>
+  <div id="notice" role="status"></div>
+  <footer><span id="mode"></span></footer>
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

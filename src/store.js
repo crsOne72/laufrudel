@@ -1,0 +1,95 @@
+// Datenhaltung mit zwei austauschbaren Backends und gleicher Schnittstelle:
+//   local – Probemodus, alles in localStorage dieses Browsers (ein Nutzer)
+//   cloud – Firebase Spark: Auth per E-Mail/Passwort, Firestore, Freigabeliste allowedUsers
+// Firestore-Struktur: siehe docs/DATENMODELL.md
+
+const SDK = 'https://www.gstatic.com/firebasejs/11.10.0/';
+const LOCAL_KEY = 'laufrudel.local';
+const newId = () => crypto.randomUUID();
+const stamp = () => new Date().toISOString();
+
+export async function createStore(config) {
+  return config ? cloudStore(config) : localStore();
+}
+
+// ---------- Probemodus ----------
+function localStore() {
+  const load = () => JSON.parse(localStorage.getItem(LOCAL_KEY) || 'null') || { profile: { name: 'Ich' }, runs: {}, challenges: {} };
+  let data = load();
+  const save = () => localStorage.setItem(LOCAL_KEY, JSON.stringify(data));
+  const uid = 'lokal';
+  return {
+    mode: 'local',
+    onUser(cb) { cb({ uid, email: null }); },
+    async isAllowed() { return true; },
+    async login() { throw Error('Im Probemodus gibt es keine Anmeldung.'); },
+    async logout() {},
+    async resetPassword() {},
+    async profiles() { return { [uid]: data.profile }; },
+    async setProfile(name) { data.profile = { name, updated: stamp() }; save(); },
+    async runs() { return Object.values(data.runs); },
+    async saveRun(run) { const id = run.id || newId(); data.runs[id] = { ...run, id, owner: uid, created: run.created || stamp() }; save(); return data.runs[id]; },
+    async deleteRun(id) { delete data.runs[id]; save(); },
+    async challenges() { return Object.values(data.challenges); },
+    async saveChallenge(c) { const id = c.id || newId(); data.challenges[id] = { ...c, id, owner: c.owner || uid, created: c.created || stamp() }; save(); return data.challenges[id]; },
+    async deleteChallenge(id) { delete data.challenges[id]; save(); },
+    async setParticipation(id, join) {
+      const c = data.challenges[id]; const set = new Set(c.participants);
+      join ? set.add(uid) : set.delete(uid); c.participants = [...set]; save();
+    },
+    exportAll() { return structuredClone(data); }
+  };
+}
+
+// ---------- Firebase ----------
+async function cloudStore(config) {
+  const [appSdk, au, fs] = await Promise.all([
+    import(SDK + 'firebase-app.js'), import(SDK + 'firebase-auth.js'), import(SDK + 'firebase-firestore.js')
+  ]);
+  const app = appSdk.initializeApp(config);
+  const auth = au.getAuth(app);
+  const db = fs.getFirestore(app);
+  const me = () => auth.currentUser?.uid;
+  const strip = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null));
+  const list = async q => (await fs.getDocs(q)).docs.map(d => ({ ...d.data(), id: d.id }));
+
+  return {
+    mode: 'cloud',
+    onUser(cb) { au.onAuthStateChanged(auth, u => cb(u && { uid: u.uid, email: u.email })); },
+    async isAllowed(uid) {
+      try { return (await fs.getDoc(fs.doc(db, 'allowedUsers', uid))).exists(); } catch { return false; }
+    },
+    login: (email, password) => au.signInWithEmailAndPassword(auth, email, password),
+    logout: () => au.signOut(auth),
+    resetPassword: email => au.sendPasswordResetEmail(auth, email),
+
+    async profiles() {
+      const out = {};
+      (await fs.getDocs(fs.collection(db, 'profiles'))).forEach(d => { out[d.id] = d.data(); });
+      return out;
+    },
+    setProfile: name => fs.setDoc(fs.doc(db, 'profiles', me()), { name, updated: stamp() }),
+
+    // Feed: die neuesten 300 Läufe aller freigegebenen Nutzer
+    runs: () => list(fs.query(fs.collection(db, 'runs'), fs.orderBy('date', 'desc'), fs.limit(300))),
+    async saveRun(run) {
+      const id = run.id || newId();
+      const doc = strip({ ...run, id: undefined, owner: me(), created: run.created || stamp() });
+      await fs.setDoc(fs.doc(db, 'runs', id), doc);
+      return { ...doc, id };
+    },
+    deleteRun: id => fs.deleteDoc(fs.doc(db, 'runs', id)),
+
+    challenges: () => list(fs.collection(db, 'challenges')),
+    async saveChallenge(c) {
+      const id = c.id || newId();
+      const doc = strip({ ...c, id: undefined, owner: c.owner || me(), created: c.created || stamp() });
+      await fs.setDoc(fs.doc(db, 'challenges', id), doc);
+      return { ...doc, id };
+    },
+    deleteChallenge: id => fs.deleteDoc(fs.doc(db, 'challenges', id)),
+    setParticipation: (id, join) => fs.updateDoc(fs.doc(db, 'challenges', id), {
+      participants: join ? fs.arrayUnion(me()) : fs.arrayRemove(me())
+    })
+  };
+}
