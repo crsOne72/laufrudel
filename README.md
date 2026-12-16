@@ -10,7 +10,9 @@ Privates Lauf- und Trainingstool für mich und eingeladene Freunde. Browserbasie
 - **Probemodus**: Ohne Firebase-Konfiguration läuft alles lokal im Browser, ideal zum Ausprobieren.
 - **Rudel-Modus**: Mit Firebase-Konfiguration Anmeldung per E-Mail/Passwort und Freigabeliste `allowedUsers`.
 
-Noch nicht enthalten: Garmin Personal API, Trainingsplan-Generator und Analytik aus dem Laufplaner, Rennplanung, ICS-Export.
+- **Garmin Personal API**: Unter Konto den eigenen Schlüssel aus [Garmin Connect](https://connect.garmin.com/app/settings/personalApiToken) und sein Ablaufdatum eintragen. Danach holt „Von Garmin abrufen“ im Feed die Läufe seit dem letzten Abruf. Der Schlüssel bleibt nur im Browser des Geräts, der Abruf läuft direkt vom Browser zu Garmin, ohne Server. 14 Tage vor Ablauf erinnert die App an einen neuen Schlüssel.
+
+Noch nicht enthalten: Trainingsplan-Generator und Analytik aus dem Laufplaner, Rennplanung, ICS-Export.
 
 ## Lokal starten
 
@@ -40,6 +42,7 @@ Unter **Settings → Pages → Build and deployment → Source** „GitHub Actio
 |---|---|
 | `src/model.js` | Reine Logik: Datum, Läufe prüfen, Challenge-Fortschritt, HM-Vorlage |
 | `src/importer.js` | FIT/TCX/GPX/CSV-Import (aus HM_Challenge übernommen und um CSV erweitert) |
+| `src/garmin.js` | Garmin Personal API: Schlüssel lokal, Token, Aktivitäten abrufen |
 | `src/store.js` | Datenhaltung: Probemodus (localStorage) oder Firebase, gleiche Schnittstelle |
 | `src/app.js` | Oberfläche: Feed, Challenges, Konto |
 | `firestore.rules` | Zugriffsregeln, siehe [Datenmodell](docs/DATENMODELL.md) |

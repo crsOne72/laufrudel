@@ -173,3 +173,25 @@ export async function readFile(file) {
   a.hash = await sha256(buf);
   return { runs: [a], skipped: [] };
 }
+
+// ---------- Garmin Personal API ----------
+// Wandelt einen Eintrag aus /activitylist-service/activities/search/activities in einen Lauf um.
+// Gibt null zurück, wenn es kein Lauf ist oder Angaben fehlen.
+export function runFromGarmin(a) {
+  const type = a?.activityType?.typeKey || '';
+  if (!/run/i.test(type)) return null;
+  const local = String(a.startTimeLocal || '');
+  const date = local.slice(0, 10);
+  const km = num(a.distance) == null ? null : a.distance / 1000;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !(km > 0) || a.activityId == null) return null;
+  const gmt = String(a.startTimeGMT || '');
+  const start = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(gmt) ? new Date(gmt.replace(' ', 'T') + (/[zZ]|[+-]\d{2}:?\d{2}$/.test(gmt) ? '' : 'Z')).toISOString() : null;
+  return {
+    date, start, km: +km.toFixed(3),
+    duration: num(a.duration), hr: num(a.averageHR), up: num(a.elevationGain),
+    note: a.activityName ? String(a.activityName).slice(0, 500) : null,
+    // Die Garmin-Aktivitäts-ID dient als Fingerabdruck für die Dublettenprüfung.
+    hash: 'garmin:' + a.activityId,
+    source: 'Garmin'
+  };
+}

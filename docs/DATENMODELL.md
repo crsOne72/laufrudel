@@ -6,7 +6,7 @@ Alle Collections liegen auf oberster Ebene, damit der Feed mit einer einzigen Ab
 |---|---|---|---|
 | `allowedUsers` | UID | beliebig (z. B. `enabled: true`) | nur in der Konsole |
 | `profiles` | UID | `name` (≤ 40 Zeichen), `updated` | nur die eigene UID |
-| `runs` | zufällige UUID | `owner`, `date` (JJJJ-MM-TT), `km`, optional `start`, `duration` (s), `hr`, `up`, `hash`, `note`, `source` (manuell/FIT/TCX/GPX/CSV/Garmin), `created` | nur Besitzer |
+| `runs` | zufällige UUID | `owner`, `date` (JJJJ-MM-TT), `km`, optional `start`, `duration` (s), `hr`, `up`, `hash` (SHA-256 der Datei oder `garmin:<Aktivitäts-ID>`), `note`, `source` (manuell/FIT/TCX/GPX/CSV/Garmin), `created` | nur Besitzer |
 | `challenges` | zufällige UUID | `owner`, `title`, `description`, `kind` (distance/count/months), `target`, `minKm`, `from`, `to`, `participants` (UIDs), `created` | Besitzer alles; andere nur sich selbst in `participants` ein- oder austragen |
 
 ## Challenge-Arten

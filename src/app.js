@@ -1,6 +1,7 @@
 import config from '../firebase-config.js';
 import { createStore } from './store.js';
 import { readFile } from './importer.js';
+import * as garmin from './garmin.js';
 import {
   cleanRun, cleanChallenge, sameActivity, byNewest, progress, hmSeries, weeklyKm, monday,
   challengeSpan, KINDS, today, add, fmtDate, km, clock, pace, seconds
@@ -63,13 +64,16 @@ function viewFeed() {
     <section class="bar">
       <div><h1>Lauf-Feed</h1><p class="muted">Diese Woche: <strong>${km(thisWeek)} km</strong> · ${mine.length} eigene Läufe im Feed</p></div>
       <div class="actions">
+        ${garmin.settings()?.key ? '<button id="garminSync">Von Garmin abrufen</button>' : ''}
         <button class="primary" id="addRun">Lauf eintragen</button>
         <label class="button">Datei importieren<input type="file" id="file" accept=".fit,.tcx,.gpx,.csv" hidden></label>
       </div>
     </section>
+    ${garminReminder()}
     ${state.runs.length ? `<ul class="feed">${state.runs.map(runCard).join('')}</ul>`
       : `<p class="empty">Noch keine Läufe. Trag deinen ersten Lauf ein oder importiere eine Garmin-Datei (FIT, TCX, GPX oder die Aktivitäten-CSV aus Garmin Connect).</p>`}`;
   $('#addRun').onclick = manualDialog;
+  if ($('#garminSync')) $('#garminSync').onclick = () => guarded(syncGarmin);
   $('#file').onchange = e => guarded(() => importDialog(e.target.files[0]));
   app.querySelectorAll('[data-del-run]').forEach(b => b.onclick = () => guarded(async () => {
     if (!confirm('Diesen Lauf löschen?')) return;
@@ -94,21 +98,40 @@ function manualDialog() {
   };
 }
 
+// Hinweis, wenn der Garmin-Schlüssel bald abläuft (Garmin erlaubt höchstens ein Jahr)
+function garminReminder() {
+  const d = garmin.daysLeft();
+  if (d == null || d > 14) return '';
+  return `<p class="warn">${d < 0 ? 'Dein Garmin-Schlüssel ist abgelaufen.' : `Dein Garmin-Schlüssel läuft in ${d} Tag(en) ab.`}
+    Leg in <a href="https://connect.garmin.com/app/settings/personalApiToken" target="_blank" rel="noopener">Garmin Connect</a> einen neuen an und trag ihn unter <a href="#konto">Konto</a> ein.</p>`;
+}
+
+async function syncGarmin(range = garmin.defaultRange()) {
+  notice('Frage Garmin ab …');
+  const runs = await garmin.fetchRuns(range.from, range.to);
+  if (!runs.length) { notice(`Keine Läufe bei Garmin zwischen ${fmtDate(range.from)} und ${fmtDate(range.to)}.`); return; }
+  await previewImport(runs, [], 'Garmin-Abruf prüfen');
+}
+
 async function importDialog(file) {
   if (!file) return;
   const { runs, skipped } = await readFile(file);
+  $('#file').value = '';
   if (!runs.length) throw Error('In der Datei wurde kein Lauf gefunden.');
+  await previewImport(runs, skipped, 'Import prüfen');
+}
+
+async function previewImport(runs, skipped, title) {
   const dates = runs.map(r => r.date).sort();
   // ±1 Tag: dieselbe Aufzeichnung kann je nach Zeitzone des Browsers auf einem Nachbartag liegen
   const mine = (await state.store.runsBetween(add(dates[0], -1), add(dates.at(-1), 1))).filter(isMine);
   const fresh = runs.filter(r => !mine.some(m => sameActivity(m, r) || (!r.start && m.date === r.date && Math.abs(m.km - r.km) < 0.05)));
   const dupes = runs.length - fresh.length;
-  openModal('Import prüfen', `
+  openModal(title, `
     <p>${runs.length} Lauf/Läufe erkannt${dupes ? `, davon ${dupes} schon vorhanden` : ''}${skipped.length ? `. ${skipped.length} Zeile(n) übersprungen (kein Lauf oder unvollständig)` : ''}.</p>
     ${fresh.length ? `<ul class="preview">${fresh.slice(0, 50).map(r => `<li>${fmtDate(r.date)} · ${km(r.km)} km · ${clock(r.duration)}${r.estimated ? ' (GPS-Schätzung)' : ''}</li>`).join('')}</ul>
     ${fresh.length > 50 ? `<p class="muted">… und ${fresh.length - 50} weitere</p>` : ''}
     <button class="primary" id="doImport">${fresh.length} übernehmen</button>` : '<p>Nichts Neues zu übernehmen.</p>'}`);
-  $('#file').value = '';
   const btn = $('#doImport');
   if (btn) btn.onclick = () => guarded(async () => {
     btn.disabled = true;
@@ -203,15 +226,56 @@ function viewAccount() {
   app.innerHTML = `<section class="card narrow"><h1>Konto</h1>
     <p class="muted">${s.mode === 'cloud' ? `Angemeldet als ${esc(state.user.email)}` : 'Probemodus: Deine Daten bleiben nur in diesem Browser. Für das gemeinsame Rudel wird Firebase eingerichtet (siehe README).'}</p>
     <form id="profile" class="form"><label>Anzeigename im Rudel<input name="name" maxlength="40" value="${esc(name)}" required></label><button class="primary">Speichern</button></form>
-    <h2>Garmin</h2><p class="muted">Der Abruf über die Garmin Personal API mit deinem eigenen Schlüssel kommt im nächsten Schritt. Bis dahin: Datei-Import im Feed.</p>
+    ${garminSection()}
     ${s.mode === 'local' ? '<button id="export">Daten als JSON sichern</button>' : '<button id="out">Abmelden</button>'}
   </section>`;
   $('#profile').onsubmit = e => { e.preventDefault(); guarded(async () => { const n = new FormData(e.target).get('name').trim(); if (!n) throw Error('Bitte einen Namen angeben.'); await s.setProfile(n); notice('Gespeichert.'); await reload(); }); };
+  bindGarmin();
   if ($('#out')) $('#out').onclick = () => guarded(() => s.logout());
   if ($('#export')) $('#export').onclick = () => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(s.exportAll(), null, 2)], { type: 'application/json' }));
     a.download = `laufrudel-${today()}.json`; a.click();
+  };
+}
+
+// ---------- Garmin im Konto ----------
+function garminSection() {
+  const g = garmin.settings(), d = garmin.daysLeft(g), range = garmin.defaultRange(g);
+  return `<h2>Garmin</h2>
+    <p class="muted">Leg in <a href="https://connect.garmin.com/app/settings/personalApiToken" target="_blank" rel="noopener">Garmin Connect → Personal API Key</a> einen Schlüssel an und trag ihn hier ein.
+    Er wird nur in diesem Browser gespeichert, nicht im Rudel. Läufe werden direkt aus dem Browser bei Garmin abgerufen.</p>
+    <form id="garminForm" class="form">
+      <label>Schlüssel<input type="password" name="key" autocomplete="off" placeholder="${g?.key ? 'gespeichert – zum Ändern neu eintragen' : 'Personal API Key'}" ${g?.key ? '' : 'required'}></label>
+      <label>Gültig bis (wie in Garmin Connect gewählt)<input type="date" name="expires" value="${esc(g?.expires || '')}"></label>
+      <div class="actions"><button class="primary">Speichern</button>${g?.key ? '<button type="button" id="garminForget">Schlüssel entfernen</button>' : ''}</div>
+    </form>
+    ${g?.key ? `<p class="muted">${d == null ? 'Kein Ablaufdatum hinterlegt.' : d < 0 ? 'Schlüssel abgelaufen.' : `Läuft in ${d} Tag(en) ab.`}${g.lastSync ? ` Zuletzt abgerufen bis ${fmtDate(g.lastSync)}.` : ''}</p>
+    <form id="garminFetch" class="form inline">
+      <label>Von<input type="date" name="from" value="${range.from}" required></label>
+      <label>Bis<input type="date" name="to" value="${range.to}" required></label>
+      <button>Läufe abrufen</button>
+    </form>` : ''}`;
+}
+
+function bindGarmin() {
+  const form = $('#garminForm');
+  if (!form) return;
+  form.onsubmit = e => {
+    e.preventDefault();
+    guarded(async () => {
+      const f = new FormData(form), old = garmin.settings();
+      const key = String(f.get('key') || '').trim() || old?.key;
+      if (!key) throw Error('Bitte den Schlüssel eintragen.');
+      garmin.saveSettings({ key, expires: f.get('expires') || null, lastSync: key === old?.key ? old?.lastSync : null });
+      notice('Garmin-Schlüssel gespeichert.'); render();
+    });
+  };
+  if ($('#garminForget')) $('#garminForget').onclick = () => { garmin.saveSettings(null); notice('Schlüssel entfernt.'); render(); };
+  if ($('#garminFetch')) $('#garminFetch').onsubmit = e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    guarded(() => syncGarmin({ from: f.get('from'), to: f.get('to') }));
   };
 }
 
