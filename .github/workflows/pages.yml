@@ -1,0 +1,60 @@
+name: Laufrudel veröffentlichen
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+      - name: Webdateien vorbereiten
+        env:
+          FIREBASE_WEB_CONFIG: ${{ vars.FIREBASE_WEB_CONFIG }}
+        run: |
+          mkdir -p public/src
+          cp index.html style.css firebase-config.js public/
+          cp src/*.js public/src/
+          npm pack @garmin/fitsdk@21.217.0 --pack-destination "$RUNNER_TEMP"
+          mkdir public/fit-sdk
+          tar -xzf "$RUNNER_TEMP/garmin-fitsdk-21.217.0.tgz" --strip-components=1 -C public/fit-sdk
+          sed -i 's|https://cdn.jsdelivr.net/npm/@garmin/fitsdk@21.217.0|../fit-sdk|g' public/src/importer.js
+          node tests/fit-smoke.mjs
+          node --input-type=module -e "import fs from 'node:fs'; if(process.env.FIREBASE_WEB_CONFIG) fs.writeFileSync('public/firebase-config.js','export default '+JSON.stringify(JSON.parse(process.env.FIREBASE_WEB_CONFIG))+';')"
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+          name: pages-${{ github.run_attempt }}
+      - name: Auf abrufbares Pages-Artefakt warten
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in $(seq 1 12); do
+            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=pages-$GITHUB_RUN_ATTEMPT" --jq .total_count)
+            if [ "$count" = 1 ]; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+      - name: Veröffentlichen
+        id: deploy
+        uses: actions/deploy-pages@v4
+        with:
+          artifact_name: pages-${{ github.run_attempt }}

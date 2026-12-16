@@ -1,0 +1,45 @@
+# Laufrudel
+
+Privates Lauf- und Trainingstool für mich und eingeladene Freunde. Browserbasiert (native ES-Module), gehostet auf GitHub Pages, gemeinsame Daten über Firebase im kostenlosen Spark-Tarif. Grundlage ist das [Konzept](KONZEPT_Lauf-App.md).
+
+## Stand (Schritt 1)
+
+- **Lauf-Feed**: alle Läufe des Rudels, neueste zuerst, mit Wochenkilometern.
+- **Läufe erfassen**: Handeingabe sowie Datei-Import für FIT, TCX, GPX (je ein Lauf) und die Aktivitäten-CSV aus Garmin Connect (viele Läufe auf einmal, nur Laufaktivitäten, Dubletten werden erkannt).
+- **Challenges** als generischer Baustein: Kilometer sammeln, Anzahl Läufe (ab x km) oder Monate mit Lauf (ab x km). Jeder kann eigene anlegen, andere steigen per „Mitmachen“ ein. Die **12-HM-Serie 2027** ist per Knopfdruck die erste Challenge.
+- **Probemodus**: Ohne Firebase-Konfiguration läuft alles lokal im Browser, ideal zum Ausprobieren.
+- **Rudel-Modus**: Mit Firebase-Konfiguration Anmeldung per E-Mail/Passwort und Freigabeliste `allowedUsers`.
+
+Noch nicht enthalten: Garmin Personal API, Trainingsplan-Generator und Analytik aus dem Laufplaner, Rennplanung, ICS-Export.
+
+## Lokal starten
+
+```
+python -m http.server 3000
+```
+
+Dann [localhost:3000](http://localhost:3000) öffnen. Tests (Node 22): `npm test`.
+
+## Firebase einrichten (Rudel-Modus)
+
+1. In der [Firebase-Konsole](https://console.firebase.google.com/) ein neues Projekt (z. B. `laufrudel`) **ohne Abrechnung (Spark)** anlegen und eine Web-App registrieren.
+2. **Authentication → E-Mail/Passwort** aktivieren. Unter Einstellungen → Autorisierte Domains `crsone72.github.io` eintragen.
+3. **Firestore** (EU-Standort, Produktionsmodus) anlegen und den Inhalt von [firestore.rules](firestore.rules) im Rules-Editor veröffentlichen.
+4. Eigenes Konto unter Authentication anlegen und in Firestore das Dokument `allowedUsers/<DEINE_UID>` mit einem beliebigen Feld (z. B. `enabled = true`) erstellen.
+5. Die öffentliche Webkonfiguration (apiKey, authDomain, projectId, appId) als JSON im Repository unter **Settings → Secrets and variables → Actions → Variables** als `FIREBASE_WEB_CONFIG` hinterlegen. Lokal kann man sie alternativ direkt in `firebase-config.js` eintragen.
+
+**Freund einladen:** Konto für ihn in Authentication anlegen (oder er meldet sich an und schickt dir die angezeigte Kennung), dann `allowedUsers/<SEINE_UID>` anlegen. Löschen des Dokuments entzieht den Zugang.
+
+## GitHub Pages
+
+Unter **Settings → Pages → Build and deployment → Source** „GitHub Actions“ wählen. Jeder Push auf `main` testet, baut (inklusive Garmin FIT SDK) und veröffentlicht nach [crsone72.github.io/laufrudel](https://crsone72.github.io/laufrudel/).
+
+## Aufbau
+
+| Datei | Inhalt |
+|---|---|
+| `src/model.js` | Reine Logik: Datum, Läufe prüfen, Challenge-Fortschritt, HM-Vorlage |
+| `src/importer.js` | FIT/TCX/GPX/CSV-Import (aus HM_Challenge übernommen und um CSV erweitert) |
+| `src/store.js` | Datenhaltung: Probemodus (localStorage) oder Firebase, gleiche Schnittstelle |
+| `src/app.js` | Oberfläche: Feed, Challenges, Konto |
+| `firestore.rules` | Zugriffsregeln, siehe [Datenmodell](docs/DATENMODELL.md) |

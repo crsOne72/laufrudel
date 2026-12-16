@@ -1,0 +1,71 @@
+rules_version = '2';
+// Laufrudel – geschlossener Kreis. Zugang hat nur, wessen UID als Dokument
+// in allowedUsers existiert (anlegen = freischalten, löschen = Zugang entziehen).
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function member() {
+      return signedIn() && exists(/databases/$(database)/documents/allowedUsers/$(request.auth.uid));
+    }
+    function isoDate(s) { return s is string && s.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); }
+    function optNumber(d, k) { return !(k in d) || d[k] is number; }
+    function optString(d, k, max) { return !(k in d) || (d[k] is string && d[k].size() <= max); }
+
+    // Nur lesbar für die eigene UID (die App prüft so die Freischaltung). Schreiben nur in der Konsole.
+    match /allowedUsers/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+    }
+
+    match /profiles/{uid} {
+      allow read: if member();
+      allow create, update: if member() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'updated'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40;
+    }
+
+    function validRun(d) {
+      return d.keys().hasOnly(['owner', 'date', 'start', 'km', 'duration', 'hr', 'up', 'source', 'hash', 'note', 'created'])
+        && d.owner == request.auth.uid
+        && isoDate(d.date)
+        && d.km is number && d.km > 0 && d.km < 500
+        && d.source in ['manuell', 'FIT', 'TCX', 'GPX', 'CSV', 'Garmin']
+        && optNumber(d, 'duration') && optNumber(d, 'hr') && optNumber(d, 'up')
+        && optString(d, 'start', 40) && optString(d, 'hash', 64) && optString(d, 'note', 500)
+        && d.created is string;
+    }
+    match /runs/{id} {
+      allow read: if member();
+      allow create: if member() && validRun(request.resource.data);
+      allow update: if member() && resource.data.owner == request.auth.uid && validRun(request.resource.data);
+      allow delete: if member() && resource.data.owner == request.auth.uid;
+    }
+
+    function validChallenge(d) {
+      return d.keys().hasOnly(['owner', 'title', 'description', 'kind', 'target', 'minKm', 'from', 'to', 'participants', 'created'])
+        && d.title is string && d.title.size() > 0 && d.title.size() <= 80
+        && optString(d, 'description', 500)
+        && d.kind in ['distance', 'count', 'months']
+        && d.target is number && d.target > 0
+        && d.minKm is number && d.minKm >= 0
+        && isoDate(d.from) && isoDate(d.to) && d.from <= d.to
+        && d.participants is list && d.participants.size() <= 100
+        && d.created is string;
+    }
+    match /challenges/{id} {
+      allow read: if member();
+      allow create: if member() && request.resource.data.owner == request.auth.uid
+        && validChallenge(request.resource.data);
+      // Besitzer darf alles ändern (außer den Besitzer selbst) …
+      allow update: if member() && resource.data.owner == request.auth.uid
+        && request.resource.data.owner == resource.data.owner && validChallenge(request.resource.data);
+      // … alle anderen dürfen nur sich selbst ein- oder austragen.
+      allow update: if member()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['participants'])
+        && request.resource.data.participants is list && request.resource.data.participants.size() <= 100
+        && request.resource.data.participants.toSet().difference(resource.data.participants.toSet()).hasOnly([request.auth.uid])
+        && resource.data.participants.toSet().difference(request.resource.data.participants.toSet()).hasOnly([request.auth.uid]);
+      allow delete: if member() && resource.data.owner == request.auth.uid;
+    }
+  }
+}
