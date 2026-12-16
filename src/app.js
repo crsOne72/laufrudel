@@ -99,7 +99,8 @@ async function importDialog(file) {
   const { runs, skipped } = await readFile(file);
   if (!runs.length) throw Error('In der Datei wurde kein Lauf gefunden.');
   const dates = runs.map(r => r.date).sort();
-  const mine = (await state.store.runsBetween(dates[0], dates.at(-1))).filter(isMine);
+  // ±1 Tag: dieselbe Aufzeichnung kann je nach Zeitzone des Browsers auf einem Nachbartag liegen
+  const mine = (await state.store.runsBetween(add(dates[0], -1), add(dates.at(-1), 1))).filter(isMine);
   const fresh = runs.filter(r => !mine.some(m => sameActivity(m, r) || (!r.start && m.date === r.date && Math.abs(m.km - r.km) < 0.05)));
   const dupes = runs.length - fresh.length;
   openModal('Import prüfen', `
