@@ -30,7 +30,7 @@ jobs:
           mkdir -p public/src
           cp index.html style.css firebase-config.js public/
           cp src/*.js public/src/
-          cp tools/garmin-helfer.py public/
+          mkdir -p public/tools && cp tools/garmin-helfer.py public/tools/
           npm pack @garmin/fitsdk@21.217.0 --pack-destination "$RUNNER_TEMP"
           mkdir public/fit-sdk
           tar -xzf "$RUNNER_TEMP/garmin-fitsdk-21.217.0.tgz" --strip-components=1 -C public/fit-sdk
