@@ -10,7 +10,7 @@ Privates Lauf- und Trainingstool für mich und eingeladene Freunde. Browserbasie
 - **Probemodus**: Ohne Firebase-Konfiguration läuft alles lokal im Browser, ideal zum Ausprobieren.
 - **Rudel-Modus**: Mit Firebase-Konfiguration Anmeldung per E-Mail/Passwort und Freigabeliste `allowedUsers`.
 
-- **Garmin Personal API**: Unter Konto den eigenen Schlüssel aus [Garmin Connect](https://connect.garmin.com/app/settings/personalApiToken) und sein Ablaufdatum eintragen. Danach holt „Von Garmin abrufen“ im Feed die Läufe seit dem letzten Abruf. Der Schlüssel bleibt nur im Browser des Geräts, der Abruf läuft direkt vom Browser zu Garmin, ohne Server. 14 Tage vor Ablauf erinnert die App an einen neuen Schlüssel.
+- **Garmin Personal API**: Unter Konto den eigenen Schlüssel aus [Garmin Connect](https://connect.garmin.com/app/settings/personalApiToken) und sein Ablaufdatum eintragen. Danach holt „Von Garmin abrufen“ im Feed die Läufe seit dem letzten Abruf. Der Schlüssel bleibt nur im Browser des Geräts. Weil Garmin Abrufe direkt von Webseiten blockiert (CORS) und Cloud-Servern keine Token gibt, läuft der Abruf über den kleinen Helfer [`tools/garmin-helfer.py`](tools/garmin-helfer.py) auf dem eigenen Rechner: `python garmin-helfer.py` starten (nur Python 3, keine Pakete). Er lauscht nur auf 127.0.0.1, lässt nur die Laufrudel-Seite zu, reicht nur Token-Tausch und Aktivitätsliste weiter und speichert nichts. 14 Tage vor Ablauf erinnert die App an einen neuen Schlüssel.
 
 Noch nicht enthalten: Trainingsplan-Generator und Analytik aus dem Laufplaner, Rennplanung, ICS-Export.
 

@@ -1,10 +1,22 @@
-// Abruf über die Garmin Connect Personal API – ausschließlich im Browser.
+// Abruf über die Garmin Connect Personal API – im Browser bzw. vom eigenen Rechner.
+// Garmin blockt Aufrufe direkt von Webseiten (CORS). Deshalb geht der Abruf über den
+// kleinen Helfer tools/garmin-helfer.py auf 127.0.0.1, wenn er läuft.
 // Der Schlüssel bleibt in localStorage dieses Geräts und wird nie in Firebase gespeichert.
 // Doku: https://developer.garmin.com/gc-developer-program/personal/personal-api/
 import { runFromGarmin } from './importer.js';
 import { add, today } from './model.js';
 
-const BASE = 'https://personal.connectapi.garmin.com';
+const DIRECT = 'https://personal.connectapi.garmin.com';
+export const HELPER = 'http://127.0.0.1:8765';
+
+// Läuft der Helfer? Sonst direkt versuchen (falls Garmin CORS einmal erlaubt).
+async function base() {
+  try {
+    const res = await fetch(HELPER + '/status', { signal: AbortSignal.timeout(1500) });
+    if (res.ok && (await res.json()).helfer === 'laufrudel') return HELPER;
+  } catch { /* Helfer läuft nicht */ }
+  return DIRECT;
+}
 // Schlüssel, Token und Abrufstand gehören zum angemeldeten Konto. Meldet sich im selben
 // Browser jemand anderes an, sieht er weder Schlüssel noch Token des Vorgängers.
 let user = null;
@@ -34,7 +46,9 @@ async function call(url, options) {
   let res;
   try { res = await fetch(url, options); }
   catch {
-    throw Error('Garmin ist aus dem Browser nicht erreichbar. Entweder fehlt die Verbindung, oder Garmin lässt Abrufe von dieser Seite nicht zu (CORS). Bis dahin bitte den Datei-Import nutzen.');
+    throw Error(url.startsWith(HELPER)
+      ? 'Der Garmin-Helfer antwortet nicht mehr. Läuft das Fenster mit garmin-helfer.py noch?'
+      : 'Garmin lässt Abrufe direkt aus dem Browser nicht zu. Bitte den Garmin-Helfer auf deinem Rechner starten (Anleitung unter Konto) oder den Datei-Import nutzen.');
   }
   if (res.status === 401 || res.status === 403) throw Error('Garmin lehnt den Schlüssel ab. Ist er abgelaufen oder gelöscht? Bitte in Garmin Connect einen neuen anlegen.');
   if (res.status === 429) throw Error('Garmin bremst gerade zu viele Abrufe. Bitte später noch einmal versuchen.');
@@ -42,7 +56,7 @@ async function call(url, options) {
   return res;
 }
 
-async function token(key) {
+async function token(BASE, key) {
   const cached = JSON.parse(localStorage.getItem(TOKEN()) || 'null');
   if (cached?.token && cached.exp - Date.now() > 10 * 60e3) return cached.token;
   const res = await call(BASE + '/personalapitoken-service/personal-api/personal-api-key/token', {
@@ -57,7 +71,8 @@ async function token(key) {
 export async function fetchRuns(from, to) {
   const s = settings();
   if (!s?.key) throw Error('Bitte zuerst unter Konto deinen Garmin-Schlüssel hinterlegen.');
-  const t = await token(s.key);
+  const BASE = await base();
+  const t = await token(BASE, s.key);
   const runs = [];
   for (let start = 0; start < 5000; start += 100) {
     const q = new URLSearchParams({ start, limit: 100, startDate: from, endDate: to, activityType: 'running' });
