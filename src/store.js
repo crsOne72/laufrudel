@@ -28,6 +28,7 @@ function localStore() {
     async profiles() { return { [uid]: data.profile }; },
     async setProfile(name) { data.profile = { name, updated: stamp() }; save(); },
     async runs() { return Object.values(data.runs); },
+    async runsBetween(from, to) { return Object.values(data.runs).filter(r => r.date >= from && r.date <= to); },
     async saveRun(run) { const id = run.id || newId(); data.runs[id] = { ...run, id, owner: uid, created: run.created || stamp() }; save(); return data.runs[id]; },
     async deleteRun(id) { delete data.runs[id]; save(); },
     async challenges() { return Object.values(data.challenges); },
@@ -72,6 +73,8 @@ async function cloudStore(config) {
 
     // Feed: die neuesten 300 Läufe aller freigegebenen Nutzer
     runs: () => list(fs.query(fs.collection(db, 'runs'), fs.orderBy('date', 'desc'), fs.limit(300))),
+    // Vollständige Läufe eines Zeitraums – für Challenges und Dublettenprüfung, ohne Feed-Grenze
+    runsBetween: (from, to) => list(fs.query(fs.collection(db, 'runs'), fs.where('date', '>=', from), fs.where('date', '<=', to))),
     async saveRun(run) {
       const id = run.id || newId();
       const doc = strip({ ...run, id: undefined, owner: me(), created: run.created || stamp() });

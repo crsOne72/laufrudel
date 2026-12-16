@@ -3,14 +3,15 @@ import { createStore } from './store.js';
 import { readFile } from './importer.js';
 import {
   cleanRun, cleanChallenge, sameActivity, byNewest, progress, hmSeries, weeklyKm, monday,
-  KINDS, today, add, fmtDate, km, clock, pace, seconds
+  challengeSpan, KINDS, today, add, fmtDate, km, clock, pace, seconds
 } from './model.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const app = $('#app'), modal = $('#modal');
 
-const state = { store: null, user: null, allowed: false, profiles: {}, runs: [], challenges: [] };
+// runs: Feed (begrenzt) · challengeRuns: alle Läufe im Zeitraum der Challenges
+const state = { store: null, user: null, allowed: false, profiles: {}, runs: [], challengeRuns: [], challenges: [] };
 const nameOf = uid => state.profiles[uid]?.name || 'Unbekannt';
 const isMine = x => x.owner === state.user?.uid;
 
@@ -27,7 +28,9 @@ const closeModal = () => modal.close();
 // ---------- Laden ----------
 async function reload() {
   const [profiles, runs, challenges] = await Promise.all([state.store.profiles(), state.store.runs(), state.store.challenges()]);
-  Object.assign(state, { profiles, runs: runs.sort(byNewest), challenges });
+  const span = challengeSpan(challenges);
+  const challengeRuns = span ? await state.store.runsBetween(span.from, span.to) : [];
+  Object.assign(state, { profiles, runs: runs.sort(byNewest), challengeRuns, challenges });
   render();
 }
 
@@ -58,7 +61,7 @@ function viewFeed() {
   const thisWeek = weeklyKm(mine)[monday(today())] || 0;
   app.innerHTML = `
     <section class="bar">
-      <div><h1>Lauf-Feed</h1><p class="muted">Diese Woche: <strong>${km(thisWeek)} km</strong> · ${mine.length} eigene Läufe gesamt</p></div>
+      <div><h1>Lauf-Feed</h1><p class="muted">Diese Woche: <strong>${km(thisWeek)} km</strong> · ${mine.length} eigene Läufe im Feed</p></div>
       <div class="actions">
         <button class="primary" id="addRun">Lauf eintragen</button>
         <label class="button">Datei importieren<input type="file" id="file" accept=".fit,.tcx,.gpx,.csv" hidden></label>
@@ -94,7 +97,9 @@ function manualDialog() {
 async function importDialog(file) {
   if (!file) return;
   const { runs, skipped } = await readFile(file);
-  const mine = state.runs.filter(isMine);
+  if (!runs.length) throw Error('In der Datei wurde kein Lauf gefunden.');
+  const dates = runs.map(r => r.date).sort();
+  const mine = (await state.store.runsBetween(dates[0], dates.at(-1))).filter(isMine);
   const fresh = runs.filter(r => !mine.some(m => sameActivity(m, r) || (!r.start && m.date === r.date && Math.abs(m.km - r.km) < 0.05)));
   const dupes = runs.length - fresh.length;
   openModal('Import prüfen', `
@@ -114,7 +119,7 @@ async function importDialog(file) {
 function challengeCard(c) {
   const kind = KINDS[c.kind];
   const joined = c.participants.includes(state.user.uid);
-  const rows = progress(c, state.runs).map(p => `<li>
+  const rows = progress(c, state.challengeRuns).map(p => `<li>
       <span class="who">${esc(nameOf(p.uid))}${p.done ? ' ✓' : ''}</span>
       <span class="meter"><span style="width:${(p.share * 100).toFixed(1)}%"></span></span>
       <span class="val">${km(p.value)} / ${km(c.target)} ${kind.unit}</span></li>`).join('');

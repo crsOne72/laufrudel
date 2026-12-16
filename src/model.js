@@ -115,6 +115,16 @@ export function progress(challenge, runs) {
   }).sort((a, b) => b.value - a.value);
 }
 
+// Gesamtzeitraum aller Challenges, damit ihre Läufe vollständig geladen werden
+// (unabhängig von der Begrenzung des Feeds).
+export function challengeSpan(challenges) {
+  if (!challenges.length) return null;
+  return {
+    from: challenges.reduce((m, c) => c.from < m ? c.from : m, challenges[0].from),
+    to: challenges.reduce((m, c) => c.to > m ? c.to : m, challenges[0].to)
+  };
+}
+
 // Vorlage: die erste Challenge – zwölf Halbmarathons, einer pro Monat.
 export function hmSeries(owner, year = 2027) {
   return cleanChallenge({

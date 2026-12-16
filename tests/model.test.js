@@ -69,3 +69,9 @@ test('Kilometer- und Anzahl-Challenges', () => {
   assert.throws(() => cleanChallenge({ ...base, kind: 'distance', target: 0 }));
   assert.throws(() => cleanChallenge({ ...base, kind: 'distance', target: 1, to: '2026-12-01' }));
 });
+
+test('Gesamtzeitraum aller Challenges', async () => {
+  const { challengeSpan } = await import('../src/model.js');
+  assert.equal(challengeSpan([]), null);
+  assert.deepEqual(challengeSpan([{ from: '2027-01-01', to: '2027-12-31' }, { from: '2026-12-01', to: '2027-01-31' }]), { from: '2026-12-01', to: '2027-12-31' });
+});
