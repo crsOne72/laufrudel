@@ -36,6 +36,7 @@ test('Abruf: Token holen, seitenweise laden, Fehler verständlich melden', async
   const jwt = 'x.' + Buffer.from(JSON.stringify({ exp })).toString('base64url') + '.y';
   const page = n => Array.from({ length: n }, (_, i) => ({ ...activity, activityId: calls.length * 1000 + i }));
   globalThis.fetch = async (url, opt) => {
+    if (url.endsWith('/status')) throw new TypeError('Helfer läuft nicht');
     calls.push([url, opt.headers.Authorization]);
     if (url.includes('/token')) return new Response(jwt + '\n');
     const start = +new URL(url).searchParams.get('start');
@@ -60,8 +61,8 @@ test('Abruf: Token holen, seitenweise laden, Fehler verständlich melden', async
 
   globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
   garmin.saveSettings({ key: 'neu' });
-  await assert.rejects(garmin.fetchRuns('2027-01-01', '2027-01-02'), /CORS/);
-  globalThis.fetch = async () => new Response('', { status: 401 });
+  await assert.rejects(garmin.fetchRuns('2027-01-01', '2027-01-02'), /Garmin-Helfer auf deinem Rechner starten/);
+  globalThis.fetch = async url => url.endsWith('/status') ? Response.json({}) : new Response('', { status: 401 });
   await assert.rejects(garmin.fetchRuns('2027-01-01', '2027-01-02'), /abgelaufen/);
 });
 
@@ -76,4 +77,21 @@ test('Schlüssel und Token gehören zum angemeldeten Konto', () => {
   assert.throws(() => garmin.saveSettings({ key: 'x' }));
   garmin.setUser('anna');
   assert.equal(garmin.settings().key, 'annas-schluessel');
+});
+
+test('Läuft der Garmin-Helfer, gehen alle Abrufe über 127.0.0.1', async () => {
+  garmin.setUser('anna');
+  garmin.saveSettings({ key: 'k' });
+  const urls = [];
+  globalThis.fetch = async url => {
+    urls.push(url);
+    if (url.endsWith('/status')) return Response.json({ helfer: 'laufrudel', version: '1' });
+    if (url.includes('/token')) return new Response('a.' + Buffer.from(JSON.stringify({ exp: Date.now() / 1000 + 9999 })).toString('base64url') + '.b');
+    return Response.json([activity]);
+  };
+  const runs = await garmin.fetchRuns('2027-01-01', '2027-01-02');
+  assert.equal(runs.length, 1);
+  assert.ok(urls.slice(1).every(u => u.startsWith(garmin.HELPER + '/')));
+  globalThis.fetch = async url => { if (url.endsWith('/status')) return Response.json({ helfer: 'laufrudel' }); throw new TypeError('weg'); };
+  await assert.rejects(garmin.fetchRuns('2027-01-03', '2027-01-04'), /Helfer antwortet nicht/);
 });
