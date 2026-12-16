@@ -19,4 +19,4 @@ Der Fortschritt wird im Browser aus den Läufen berechnet und nicht gespeichert.
 
 ## Spark-Grenzen
 
-Der Feed lädt die neuesten 300 Läufe. Bei einem Freundeskreis bleibt das weit unter den täglichen Gratis-Lesevorgängen (50.000). GPS-Spuren werden bewusst noch nicht in Firestore abgelegt.
+Der Feed lädt die neuesten 300 Läufe. Challenge-Fortschritt und Dublettenprüfung beim Import laden dagegen alle Läufe ihres Zeitraums (Abfrage nur über `date`, kein zusammengesetzter Index nötig). Bei einem Freundeskreis bleibt das weit unter den täglichen Gratis-Lesevorgängen (50.000). GPS-Spuren werden bewusst noch nicht in Firestore abgelegt.
