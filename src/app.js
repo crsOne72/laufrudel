@@ -250,7 +250,7 @@ function garminSection() {
     Er wird nur in diesem Browser gespeichert, nicht im Rudel.</p>
     <details class="muted"><summary>Garmin-Helfer starten (einmal pro Sitzung)</summary>
       <p>Garmin erlaubt keine Abrufe direkt von Webseiten. Deshalb läuft ein kleiner Helfer auf deinem Rechner, der nur die Abrufe an Garmin weiterreicht und nichts speichert.</p>
-      <ol><li><a href="./garmin-helfer.py" download>garmin-helfer.py</a> herunterladen (einmalig).</li>
+      <ol><li><a href="./tools/garmin-helfer.py" download>garmin-helfer.py</a> herunterladen (einmalig).</li>
       <li>In einem Terminal <code>python garmin-helfer.py</code> starten und das Fenster offen lassen.</li>
       <li>Hier oder im Feed „Läufe abrufen“ klicken. Fragt der Browser nach Zugriff auf lokale Geräte, bitte erlauben.</li></ol>
     </details>
