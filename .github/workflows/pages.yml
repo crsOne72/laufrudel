@@ -25,7 +25,7 @@ jobs:
       - run: npm test
       - name: Webdateien vorbereiten
         env:
-          FIREBASE_WEB_CONFIG: ${{ vars.FIREBASE_WEB_CONFIG }}
+          FIREBASE_WEB_CONFIG: ${{ vars.FIREBASE_WEB_CONFIG || secrets.FIREBASE_WEB_CONFIG }}
         run: |
           mkdir -p public/src
           cp index.html style.css firebase-config.js public/
@@ -36,7 +36,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/garmin-fitsdk-21.217.0.tgz" --strip-components=1 -C public/fit-sdk
           sed -i 's|https://cdn.jsdelivr.net/npm/@garmin/fitsdk@21.217.0|../fit-sdk|g' public/src/importer.js
           node tests/fit-smoke.mjs
-          node --input-type=module -e "import fs from 'node:fs'; if(process.env.FIREBASE_WEB_CONFIG) fs.writeFileSync('public/firebase-config.js','export default '+JSON.stringify(JSON.parse(process.env.FIREBASE_WEB_CONFIG))+';')"
+          node tools/firebase-config.mjs public/firebase-config.js
       - uses: actions/configure-pages@v5
         with:
           enablement: true

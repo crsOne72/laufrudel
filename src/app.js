@@ -248,7 +248,7 @@ function garminSection() {
   return `<h2>Garmin</h2>
     <p class="muted">Leg in <a href="https://connect.garmin.com/app/settings/personalApiToken" target="_blank" rel="noopener">Garmin Connect → Personal API Key</a> einen Schlüssel an und trag ihn hier ein.
     Er wird nur in diesem Browser gespeichert, nicht im Rudel.</p>
-    <details class="muted"><summary>Garmin-Helfer starten (einmal pro Sitzung)</summary>
+    <details class="helper" ${g?.lastSync ? '' : 'open'}><summary>Garmin-Helfer starten (einmal pro Sitzung)</summary>
       <p>Garmin erlaubt keine Abrufe direkt von Webseiten. Deshalb läuft ein kleiner Helfer auf deinem Rechner, der nur die Abrufe an Garmin weiterreicht und nichts speichert.</p>
       <ol><li><a href="./tools/garmin-helfer.py" download>garmin-helfer.py</a> herunterladen (einmalig).</li>
       <li>In einem Terminal <code>python garmin-helfer.py</code> starten und das Fenster offen lassen.</li>
