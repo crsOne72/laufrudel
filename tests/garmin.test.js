@@ -6,6 +6,7 @@ import { runFromGarmin } from '../src/importer.js';
 const mem = new Map();
 globalThis.localStorage = { getItem: k => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: k => mem.delete(k) };
 const garmin = await import('../src/garmin.js');
+garmin.setUser('anna');
 
 const activity = {
   activityId: 987654321, activityName: 'Köln Lauf', activityType: { typeKey: 'running' },
@@ -46,6 +47,11 @@ test('Abruf: Token holen, seitenweise laden, Fehler verständlich melden', async
   assert.equal(calls[0][1], 'ApiKey geheim');
   assert.equal(calls[1][1], 'Bearer ' + jwt);
   assert.match(calls[1][0], /startDate=2027-01-01&endDate=2027-01-31&activityType=running/);
+  // Abrufstand wird erst nach dem Speichern weitergesetzt
+  assert.equal(garmin.settings().lastSync, undefined);
+  garmin.markSynced('2027-01-31');
+  assert.equal(garmin.settings().lastSync, '2027-01-31');
+  garmin.markSynced('2027-01-10');
   assert.equal(garmin.settings().lastSync, '2027-01-31');
   // Token wird wiederverwendet
   calls.length = 0;
@@ -57,4 +63,17 @@ test('Abruf: Token holen, seitenweise laden, Fehler verständlich melden', async
   await assert.rejects(garmin.fetchRuns('2027-01-01', '2027-01-02'), /CORS/);
   globalThis.fetch = async () => new Response('', { status: 401 });
   await assert.rejects(garmin.fetchRuns('2027-01-01', '2027-01-02'), /abgelaufen/);
+});
+
+test('Schlüssel und Token gehören zum angemeldeten Konto', () => {
+  garmin.setUser('anna');
+  garmin.saveSettings({ key: 'annas-schluessel' });
+  garmin.setUser('ben');
+  assert.equal(garmin.settings(), null);
+  assert.ok(![...mem.keys()].some(k => k.endsWith('.ben')));
+  garmin.setUser(null);
+  assert.equal(garmin.settings(), null);
+  assert.throws(() => garmin.saveSettings({ key: 'x' }));
+  garmin.setUser('anna');
+  assert.equal(garmin.settings().key, 'annas-schluessel');
 });

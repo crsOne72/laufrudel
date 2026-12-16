@@ -5,14 +5,19 @@ import { runFromGarmin } from './importer.js';
 import { add, today } from './model.js';
 
 const BASE = 'https://personal.connectapi.garmin.com';
-const KEY = 'laufrudel.garmin';
-const TOKEN = 'laufrudel.garmin.token';
+// Schlüssel, Token und Abrufstand gehören zum angemeldeten Konto. Meldet sich im selben
+// Browser jemand anderes an, sieht er weder Schlüssel noch Token des Vorgängers.
+let user = null;
+export function setUser(uid) { user = uid || null; }
+const KEY = () => 'laufrudel.garmin.' + user;
+const TOKEN = () => 'laufrudel.garmin.token.' + user;
 
 // { key, expires (JJJJ-MM-TT, vom Nutzer angegeben), lastSync (JJJJ-MM-TT) }
-export const settings = () => JSON.parse(localStorage.getItem(KEY) || 'null');
+export const settings = () => user ? JSON.parse(localStorage.getItem(KEY()) || 'null') : null;
 export function saveSettings(s) {
-  if (s) localStorage.setItem(KEY, JSON.stringify(s)); else localStorage.removeItem(KEY);
-  localStorage.removeItem(TOKEN);
+  if (!user) throw Error('Bitte zuerst anmelden.');
+  if (s) localStorage.setItem(KEY(), JSON.stringify(s)); else localStorage.removeItem(KEY());
+  localStorage.removeItem(TOKEN());
 }
 
 // Tage bis zum Ablauf des Schlüssels (null, wenn kein Datum hinterlegt)
@@ -38,13 +43,13 @@ async function call(url, options) {
 }
 
 async function token(key) {
-  const cached = JSON.parse(localStorage.getItem(TOKEN) || 'null');
+  const cached = JSON.parse(localStorage.getItem(TOKEN()) || 'null');
   if (cached?.token && cached.exp - Date.now() > 10 * 60e3) return cached.token;
   const res = await call(BASE + '/personalapitoken-service/personal-api/personal-api-key/token', {
     method: 'POST', headers: { Authorization: 'ApiKey ' + key }
   });
   const t = (await res.text()).trim();
-  localStorage.setItem(TOKEN, JSON.stringify({ token: t, exp: jwtExpiry(t) }));
+  localStorage.setItem(TOKEN(), JSON.stringify({ token: t, exp: jwtExpiry(t) }));
   return t;
 }
 
@@ -64,13 +69,13 @@ export async function fetchRuns(from, to) {
     runs.push(...page.map(runFromGarmin).filter(Boolean));
     if (page.length < 100) break;
   }
-  saveLastSync(to);
   return runs;
 }
 
-function saveLastSync(day) {
+// Erst aufrufen, wenn die abgerufenen Läufe gespeichert (oder schon vorhanden) sind.
+export function markSynced(day) {
   const s = settings(); if (!s) return;
-  localStorage.setItem(KEY, JSON.stringify({ ...s, lastSync: day }));
+  if (!s.lastSync || day > s.lastSync) localStorage.setItem(KEY(), JSON.stringify({ ...s, lastSync: day }));
 }
 
 // Standardzeitraum: ab dem letzten Abruf (1 Tag Überlappung), sonst die letzten 30 Tage

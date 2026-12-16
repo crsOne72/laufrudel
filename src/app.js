@@ -109,8 +109,9 @@ function garminReminder() {
 async function syncGarmin(range = garmin.defaultRange()) {
   notice('Frage Garmin ab …');
   const runs = await garmin.fetchRuns(range.from, range.to);
-  if (!runs.length) { notice(`Keine Läufe bei Garmin zwischen ${fmtDate(range.from)} und ${fmtDate(range.to)}.`); return; }
-  await previewImport(runs, [], 'Garmin-Abruf prüfen');
+  if (!runs.length) { garmin.markSynced(range.to); notice(`Keine Läufe bei Garmin zwischen ${fmtDate(range.from)} und ${fmtDate(range.to)}.`); return; }
+  // Abrufstand erst nach erfolgreichem Speichern weitersetzen
+  await previewImport(runs, [], 'Garmin-Abruf prüfen', () => garmin.markSynced(range.to));
 }
 
 async function importDialog(file) {
@@ -121,7 +122,7 @@ async function importDialog(file) {
   await previewImport(runs, skipped, 'Import prüfen');
 }
 
-async function previewImport(runs, skipped, title) {
+async function previewImport(runs, skipped, title, onDone = () => {}) {
   const dates = runs.map(r => r.date).sort();
   // ±1 Tag: dieselbe Aufzeichnung kann je nach Zeitzone des Browsers auf einem Nachbartag liegen
   const mine = (await state.store.runsBetween(add(dates[0], -1), add(dates.at(-1), 1))).filter(isMine);
@@ -133,9 +134,11 @@ async function previewImport(runs, skipped, title) {
     ${fresh.length > 50 ? `<p class="muted">… und ${fresh.length - 50} weitere</p>` : ''}
     <button class="primary" id="doImport">${fresh.length} übernehmen</button>` : '<p>Nichts Neues zu übernehmen.</p>'}`);
   const btn = $('#doImport');
+  if (!btn) onDone();
   if (btn) btn.onclick = () => guarded(async () => {
     btn.disabled = true;
     for (const r of fresh) await state.store.saveRun(cleanRun(r));
+    onDone();
     closeModal(); notice(`${fresh.length} Lauf/Läufe importiert.`); await reload();
   });
 }
@@ -289,6 +292,7 @@ guarded(async () => {
   state.store = await createStore(config);
   state.store.onUser(user => guarded(async () => {
     state.user = user;
+    garmin.setUser(user?.uid);
     state.allowed = user ? await state.store.isAllowed(user.uid) : false;
     if (state.allowed) {
       await reload();
