@@ -35,7 +35,7 @@ export function pace(run) {
 
 // ---------- Läufe ----------
 export const SOURCES = ['manuell', 'FIT', 'TCX', 'GPX', 'CSV', 'Garmin'];
-const RUN_KEYS = ['id', 'owner', 'date', 'start', 'km', 'duration', 'hr', 'up', 'source', 'hash', 'note', 'created'];
+const RUN_KEYS = ['id', 'owner', 'date', 'start', 'km', 'duration', 'hr', 'up', 'source', 'hash', 'note', 'created', 'edited'];
 
 // Prüft und bereinigt einen Lauf, bevor er gespeichert wird.
 export function cleanRun(input) {
@@ -53,7 +53,22 @@ export function cleanRun(input) {
   if (!SOURCES.includes(r.source)) r.source = 'manuell';
   if (r.note != null) r.note = String(r.note).slice(0, 500);
   if (r.start != null && Number.isNaN(Date.parse(r.start))) delete r.start;
+  if (r.edited != null && Number.isNaN(Date.parse(r.edited))) delete r.edited;
   return r;
+}
+
+// Felder, die man nachträglich korrigieren darf. Herkunft, Startzeit und Hash
+// bleiben erhalten, damit ein erneuter Import den Lauf weiter als Dublette erkennt.
+export const EDITABLE = ['date', 'km', 'duration', 'hr', 'up', 'note'];
+
+// Wendet eine Korrektur auf einen gespeicherten Lauf an. Leere Felder werden entfernt.
+// Gibt null zurück, wenn sich nichts geändert hat.
+export function editRun(original, input, now = new Date().toISOString()) {
+  const merged = { ...original };
+  for (const k of EDITABLE) if (k in input) merged[k] = input[k];
+  const before = cleanRun(original), after = cleanRun({ ...merged, edited: undefined });
+  if (EDITABLE.every(k => before[k] === after[k])) return null;
+  return { ...after, edited: now };
 }
 
 // Gleiche Aufzeichnung? (Dateihash oder Startzeit ±2 s und Distanz ±120 m)

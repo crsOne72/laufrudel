@@ -29,6 +29,7 @@ function localStore() {
     async setProfile(name) { data.profile = { name, updated: stamp() }; save(); },
     async runs() { return Object.values(data.runs); },
     async runsBetween(from, to) { return Object.values(data.runs).filter(r => r.date >= from && r.date <= to); },
+    async runsByHash(hashes) { return Object.values(data.runs).filter(r => r.hash && hashes.includes(r.hash)); },
     async saveRun(run) { const id = run.id || newId(); data.runs[id] = { ...run, id, owner: uid, created: run.created || stamp() }; save(); return data.runs[id]; },
     async deleteRun(id) { delete data.runs[id]; save(); },
     async challenges() { return Object.values(data.challenges); },
@@ -75,6 +76,15 @@ async function cloudStore(config) {
     runs: () => list(fs.query(fs.collection(db, 'runs'), fs.orderBy('date', 'desc'), fs.limit(300))),
     // Vollständige Läufe eines Zeitraums – für Challenges und Dublettenprüfung, ohne Feed-Grenze
     runsBetween: (from, to) => list(fs.query(fs.collection(db, 'runs'), fs.where('date', '>=', from), fs.where('date', '<=', to))),
+    // Läufe mit bekannter Datei-/Garmin-Kennung – unabhängig vom (korrigierbaren) Datum.
+    // Firestore erlaubt höchstens 30 Werte pro in-Abfrage.
+    async runsByHash(hashes) {
+      const unique = [...new Set(hashes.filter(Boolean))], out = [];
+      for (let i = 0; i < unique.length; i += 30) {
+        out.push(...await list(fs.query(fs.collection(db, 'runs'), fs.where('hash', 'in', unique.slice(i, i + 30)))));
+      }
+      return out;
+    },
     async saveRun(run) {
       const id = run.id || newId();
       const doc = strip({ ...run, id: undefined, owner: me(), created: run.created || stamp() });
