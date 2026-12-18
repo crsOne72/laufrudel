@@ -154,7 +154,14 @@ async function importDialog(file) {
 async function previewImport(runs, skipped, title, onDone = () => {}) {
   const dates = runs.map(r => r.date).sort();
   // ±1 Tag: dieselbe Aufzeichnung kann je nach Zeitzone des Browsers auf einem Nachbartag liegen
-  const mine = (await state.store.runsBetween(add(dates[0], -1), add(dates.at(-1), 1))).filter(isMine);
+  // Korrigierte Läufe können auf einem anderen Datum liegen: zusätzlich über die Kennung
+  // (Dateihash/Garmin-ID) und die eigenen Läufe im Feed abgleichen.
+  const hashes = runs.map(r => r.hash).filter(Boolean);
+  const [between, byHash] = await Promise.all([
+    state.store.runsBetween(add(dates[0], -1), add(dates.at(-1), 1)),
+    hashes.length ? state.store.runsByHash(hashes) : []
+  ]);
+  const mine = [...between, ...byHash, ...state.runs].filter(isMine);
   const fresh = runs.filter(r => !mine.some(m => sameActivity(m, r) || (!r.start && m.date === r.date && Math.abs(m.km - r.km) < 0.05)));
   const dupes = runs.length - fresh.length;
   openModal(title, `
