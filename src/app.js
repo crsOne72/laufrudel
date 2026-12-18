@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import { readFile } from './importer.js';
 import * as garmin from './garmin.js';
 import {
-  cleanRun, cleanChallenge, sameActivity, byNewest, progress, hmSeries, weeklyKm, monday,
+  cleanRun, editRun, cleanChallenge, sameActivity, byNewest, progress, hmSeries, weeklyKm, monday,
   challengeSpan, KINDS, today, add, fmtDate, km, clock, pace, seconds
 } from './model.js';
 
@@ -51,9 +51,9 @@ function runCard(r) {
   return `<li class="run">
     <div class="who">${esc(nameOf(r.owner))}</div>
     <div class="what"><strong>${km(r.km)} km</strong> · ${clock(r.duration)} · ${pace(r)}${r.hr ? ` · ♥ ${r.hr}` : ''}</div>
-    <div class="when">${fmtDate(r.date, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })} <span class="tag">${esc(r.source)}</span></div>
+    <div class="when">${fmtDate(r.date, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })} <span class="tag">${esc(r.source)}</span>${r.edited ? ' <span class="tag" title="nachträglich korrigiert">bearbeitet</span>' : ''}</div>
     ${r.note ? `<div class="note">${esc(r.note)}</div>` : ''}
-    ${isMine(r) ? `<button class="link" data-del-run="${esc(r.id)}">löschen</button>` : ''}
+    ${isMine(r) ? `<div class="own"><button class="link" data-edit-run="${esc(r.id)}">bearbeiten</button> <button class="link" data-del-run="${esc(r.id)}">löschen</button></div>` : ''}
   </li>`;
 }
 
@@ -75,10 +75,39 @@ function viewFeed() {
   $('#addRun').onclick = manualDialog;
   if ($('#garminSync')) $('#garminSync').onclick = () => guarded(syncGarmin);
   $('#file').onchange = e => guarded(() => importDialog(e.target.files[0]));
-  app.querySelectorAll('[data-del-run]').forEach(b => b.onclick = () => guarded(async () => {
-    if (!confirm('Diesen Lauf löschen?')) return;
-    await state.store.deleteRun(b.dataset.delRun); notice('Lauf gelöscht.'); await reload();
-  }));
+  const runById = id => state.runs.find(r => r.id === id && isMine(r));
+  app.querySelectorAll('[data-edit-run]').forEach(b => b.onclick = () => { const r = runById(b.dataset.editRun); if (r) editDialog(r); });
+  app.querySelectorAll('[data-del-run]').forEach(b => b.onclick = () => { const r = runById(b.dataset.delRun); if (r) guarded(() => deleteRun(r)); });
+}
+
+async function deleteRun(r) {
+  const what = `${fmtDate(r.date)} · ${km(r.km)} km`;
+  const again = r.source !== 'manuell' ? `\nEin späterer ${r.source === 'Garmin' ? 'Garmin-Abruf' : 'Import'} desselben Zeitraums würde ihn wieder anlegen.` : '';
+  if (!confirm(`Lauf vom ${what} löschen?${again}`)) return;
+  await state.store.deleteRun(r.id); closeModal(); notice('Lauf gelöscht.'); await reload();
+}
+
+// Eigenen Lauf korrigieren (z. B. falsch erkannte Distanz beim Import oder Tippfehler)
+function editDialog(r) {
+  openModal('Lauf bearbeiten', `<form id="editForm" class="form">
+    <p class="muted">Quelle: ${esc(r.source)}${r.source !== 'manuell' ? ' – Herkunft und Startzeit bleiben für die Dublettenprüfung erhalten.' : ''}</p>
+    <label>Datum<input type="date" name="date" value="${esc(r.date)}" required></label>
+    <label>Distanz (km)<input name="km" inputmode="decimal" value="${esc(String(r.km).replace('.', ','))}" required></label>
+    <label>Dauer<input name="duration" value="${r.duration ? clock(r.duration) : ''}" placeholder="52:30 oder 1:52:30"></label>
+    <label>Ø Puls<input name="hr" inputmode="numeric" value="${esc(r.hr ?? '')}" placeholder="optional"></label>
+    <label>Höhenmeter<input name="up" inputmode="numeric" value="${esc(r.up ?? '')}" placeholder="optional"></label>
+    <label>Notiz<input name="note" maxlength="500" value="${esc(r.note ?? '')}" placeholder="optional"></label>
+    <div class="actions"><button class="primary">Speichern</button><button type="button" id="editDelete">Lauf löschen</button></div></form>`);
+  $('#editDelete').onclick = () => guarded(() => deleteRun(r));
+  $('#editForm').onsubmit = e => {
+    e.preventDefault();
+    guarded(async () => {
+      const f = new FormData(e.target), num = k => String(f.get(k)).trim().replace(',', '.');
+      const changed = editRun(r, { date: f.get('date'), km: num('km'), duration: seconds(String(f.get('duration')).trim()), hr: num('hr'), up: num('up'), note: String(f.get('note')).trim() });
+      if (!changed) { closeModal(); notice('Keine Änderung.'); return; }
+      await state.store.saveRun(changed); closeModal(); notice('Lauf aktualisiert.'); await reload();
+    });
+  };
 }
 
 function manualDialog() {

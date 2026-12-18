@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanRun, cleanChallenge, progress, hmSeries, sameActivity, seconds, pace, weeklyKm, monday } from '../src/model.js';
+import { cleanRun, editRun, cleanChallenge, progress, hmSeries, sameActivity, seconds, pace, weeklyKm, monday } from '../src/model.js';
 import { normalizeFit, runsFromCSV } from '../src/importer.js';
 
 test('Handeingabe wird geprüft und bereinigt', () => {
@@ -74,4 +74,25 @@ test('Gesamtzeitraum aller Challenges', async () => {
   const { challengeSpan } = await import('../src/model.js');
   assert.equal(challengeSpan([]), null);
   assert.deepEqual(challengeSpan([{ from: '2027-01-01', to: '2027-12-31' }, { from: '2026-12-01', to: '2027-01-31' }]), { from: '2026-12-01', to: '2027-12-31' });
+});
+
+test('Lauf korrigieren behält Herkunft und entfernt geleerte Felder', () => {
+  const orig = { id: 'x', owner: 'u1', date: '2027-03-01', start: '2027-03-01T07:00:00Z', km: 12.5, duration: 3600, hr: 150, note: 'alt', source: 'Garmin', hash: 'garmin:1', created: '2027-03-01T08:00:00Z' };
+  const now = '2027-03-02T10:00:00.000Z';
+  const r = editRun(orig, { date: '2027-03-01', km: '10.0', duration: 3600, hr: '', up: '80', note: '' }, now);
+  assert.deepEqual(r, { id: 'x', owner: 'u1', date: '2027-03-01', start: '2027-03-01T07:00:00Z', km: 10, duration: 3600, up: 80, source: 'Garmin', hash: 'garmin:1', created: '2027-03-01T08:00:00Z', edited: now });
+  assert.equal(editRun(orig, { km: '12.5', note: 'alt' }), null);
+  assert.equal(editRun({ ...r }, { km: 10, up: 80 }), null);
+  assert.throws(() => editRun(orig, { km: '0' }));
+  assert.throws(() => editRun(orig, { date: '2027-02-30' }));
+});
+
+test('Challenge-Fortschritt folgt korrigierten und gelöschten Läufen', () => {
+  const c = cleanChallenge({ title: 'HM', kind: 'months', target: 12, minKm: 21.0975, from: '2027-01-01', to: '2027-12-31', participants: ['u1'] });
+  const run = { id: 'a', owner: 'u1', date: '2027-01-10', km: 2.11, source: 'CSV', created: '2027-01-10T12:00:00Z' };
+  assert.equal(progress(c, [run])[0].value, 0);
+  const fixed = editRun(run, { km: '21.1' });
+  assert.equal(progress(c, [fixed])[0].value, 1);
+  assert.equal(progress(c, [{ ...fixed, date: '2028-01-01' }])[0].value, 0);
+  assert.equal(progress(c, [])[0].value, 0);
 });

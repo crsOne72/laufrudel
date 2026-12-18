@@ -25,19 +25,21 @@ service cloud.firestore {
     }
 
     function validRun(d) {
-      return d.keys().hasOnly(['owner', 'date', 'start', 'km', 'duration', 'hr', 'up', 'source', 'hash', 'note', 'created'])
+      return d.keys().hasOnly(['owner', 'date', 'start', 'km', 'duration', 'hr', 'up', 'source', 'hash', 'note', 'created', 'edited'])
         && d.owner == request.auth.uid
         && isoDate(d.date)
         && d.km is number && d.km > 0 && d.km < 500
         && d.source in ['manuell', 'FIT', 'TCX', 'GPX', 'CSV', 'Garmin']
         && optNumber(d, 'duration') && optNumber(d, 'hr') && optNumber(d, 'up')
-        && optString(d, 'start', 40) && optString(d, 'hash', 64) && optString(d, 'note', 500)
+        && optString(d, 'start', 40) && optString(d, 'hash', 64) && optString(d, 'note', 500) && optString(d, 'edited', 40)
         && d.created is string;
     }
     match /runs/{id} {
       allow read: if member();
       allow create: if member() && validRun(request.resource.data);
-      allow update: if member() && resource.data.owner == request.auth.uid && validRun(request.resource.data);
+      // Korrigieren nur durch den Besitzer; Anlagezeitpunkt bleibt unverändert.
+      allow update: if member() && resource.data.owner == request.auth.uid && validRun(request.resource.data)
+        && request.resource.data.created == resource.data.created;
       allow delete: if member() && resource.data.owner == request.auth.uid;
     }
 
