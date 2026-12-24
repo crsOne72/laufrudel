@@ -4,7 +4,8 @@ import { readFile } from './importer.js';
 import * as garmin from './garmin.js';
 import {
   cleanRun, editRun, cleanChallenge, sameActivity, byNewest, progress, hmSeries, weeklyKm, monday,
-  challengeSpan, KINDS, today, add, fmtDate, km, clock, pace, seconds
+  challengeSpan, KINDS, today, add, fmtDate, km, clock, pace, paceClock, seconds,
+  weeklyVolume, monthlyVolume, paceTrend, bestTimes, bestPaces, peaks, dateOf
 } from './model.js';
 
 const $ = s => document.querySelector(s);
@@ -12,7 +13,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const app = $('#app'), modal = $('#modal');
 
 // runs: Feed (begrenzt) · challengeRuns: alle Läufe im Zeitraum der Challenges
-const state = { store: null, user: null, allowed: false, profiles: {}, runs: [], challengeRuns: [], challenges: [] };
+// myRuns: alle eigenen Läufe für die Analytik, erst beim Öffnen geladen (null = noch nicht)
+const state = { store: null, user: null, allowed: false, profiles: {}, runs: [], challengeRuns: [], challenges: [], myRuns: null };
 const nameOf = uid => state.profiles[uid]?.name || 'Unbekannt';
 const isMine = x => x.owner === state.user?.uid;
 
@@ -31,12 +33,12 @@ async function reload() {
   const [profiles, runs, challenges] = await Promise.all([state.store.profiles(), state.store.runs(), state.store.challenges()]);
   const span = challengeSpan(challenges);
   const challengeRuns = span ? await state.store.runsBetween(span.from, span.to) : [];
-  Object.assign(state, { profiles, runs: runs.sort(byNewest), challengeRuns, challenges });
+  Object.assign(state, { profiles, runs: runs.sort(byNewest), challengeRuns, challenges, myRuns: null });
   render();
 }
 
 // ---------- Ansichten ----------
-const views = { feed: viewFeed, challenges: viewChallenges, konto: viewAccount };
+const views = { feed: viewFeed, challenges: viewChallenges, analytik: viewAnalytics, konto: viewAccount };
 const route = () => (location.hash.slice(1) || 'feed');
 
 function render() {
@@ -236,6 +238,170 @@ function challengeDialog() {
       const c = cleanChallenge({ ...f, target: f.target.replace(',', '.'), minKm: (f.minKm || '0').replace(',', '.'), owner: state.user.uid, participants: [state.user.uid] });
       await state.store.saveChallenge(c); closeModal(); notice('Challenge angelegt.'); await reload();
     });
+  };
+}
+
+// ---------- Analytik ----------
+const longDate = s => fmtDate(s, { day: 'numeric', month: 'short', year: 'numeric' });
+const shortDate = s => fmtDate(s, { day: 'numeric', month: 'numeric' });
+const tableDate = s => fmtDate(s, { day: '2-digit', month: '2-digit', year: '2-digit' });
+const monthName = (m, opts = { month: 'long', year: 'numeric' }) => fmtDate(m + '-01', opts);
+const ran = r => `<span>${km(r.km)} km</span> <span>am ${tableDate(r.date)}</span>`;
+const runCount = n => `${n} ${n === 1 ? 'Lauf' : 'Läufe'}`;
+const table = (head, rows) => `<div class="scroll"><table><thead><tr>${head.map(h => `<th scope="col">${h}</th>`).join('')}</tr></thead>
+  <tbody>${rows.map(r => `<tr>${r.map((c, i) => i ? `<td>${c}</td>` : `<th scope="row">${c}</th>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+
+async function loadMyRuns() {
+  const { uid } = state.user;
+  const runs = await state.store.runsOf(uid);
+  if (state.user?.uid !== uid) return; // inzwischen abgemeldet
+  state.myRuns = runs;
+  if (route() === 'analytik') render();
+}
+
+function viewAnalytics() {
+  if (!state.myRuns) {
+    app.innerHTML = '<h1>Analytik</h1><p class="empty">Lädt deine Läufe …</p>';
+    guarded(loadMyRuns);
+    return;
+  }
+  const runs = state.myRuns, now = today();
+  if (!runs.length) {
+    app.innerHTML = '<h1>Analytik</h1><p class="empty">Noch keine eigenen Läufe. Sobald du welche einträgst oder importierst, siehst du hier Umfänge, Pace-Trend und Bestzeiten.</p>';
+    return;
+  }
+  const weeks = weeklyVolume(runs, 12, now), months = monthlyVolume(runs, 12, now);
+  const trendFrom = add(now, -364), trend = paceTrend(runs, trendFrom, now);
+  const year = now.slice(0, 4), yearKm = runs.filter(r => r.date.startsWith(year) && r.date <= now).reduce((s, r) => s + r.km, 0);
+  const fullWeeks = weeks.slice(-5, -1), avgWeek = fullWeeks.reduce((s, w) => s + w.km, 0) / 4;
+  const top = peaks(runs);
+  const tile = (label, value, sub) => `<div class="tile"><span class="muted">${label}</span><strong>${value}</strong><span class="muted">${sub}</span></div>`;
+  const round = n => km(+n.toFixed(1));
+  const weekLabel = w => `${shortDate(w.key)} bis ${shortDate(add(w.key, 6))}`;
+
+  app.innerHTML = `
+    <h1>Analytik</h1><p class="muted">${runCount(runs.length)} seit ${longDate(runs.reduce((m, r) => r.date < m ? r.date : m, now))}. Nur deine eigenen.</p>
+    <section class="tiles">
+      ${tile('Diese Woche', `${round(weeks.at(-1).km)} km`, runCount(weeks.at(-1).runs))}
+      ${tile('Schnitt pro Woche', `${round(avgWeek)} km`, 'letzte 4 volle Wochen')}
+      ${tile('Dieser Monat', `${round(months.at(-1).km)} km`, runCount(months.at(-1).runs))}
+      ${tile(`Jahr ${year}`, `${round(yearKm)} km`, 'bis heute')}
+    </section>
+    <section class="card"><h2>Kilometer pro Woche</h2><p class="muted">Letzte 12 Wochen, Beginn jeweils Montag. Der helle Balken läuft noch.</p>
+      <div class="chart" id="weekChart"></div>
+      <details><summary>Als Tabelle</summary>${table(['Woche', 'km', 'Läufe', 'Zeit'], weeks.map(w => [weekLabel(w), km(w.km), w.runs, w.duration ? clock(w.duration) : '—']).reverse())}</details></section>
+    <section class="card"><h2>Kilometer pro Monat</h2><p class="muted">Letzte 12 Monate. Der helle Balken läuft noch.</p>
+      <div class="chart" id="monthChart"></div>
+      <details><summary>Als Tabelle</summary>${table(['Monat', 'km', 'Läufe', 'Zeit'], months.map(m => [monthName(m.key), km(m.km), m.runs, m.duration ? clock(m.duration) : '—']).reverse())}</details></section>
+    <section class="card"><h2>Pace-Trend</h2><p class="muted">Letzte 12 Monate in min/km, weiter oben ist schneller.</p>
+      ${trend.length ? `<p class="legend"><span><i class="dot"></i>einzelner Lauf</span><span><i class="line"></i>Schnitt der letzten 28 Tage</span></p>
+      <div class="chart" id="paceChart"></div>
+      <details><summary>Als Tabelle</summary>${table(['Datum', 'km', 'Pace', '28-Tage-Schnitt'], trend.map(p => [tableDate(p.date), km(p.km), paceClock(p.pace), paceClock(p.avg)]).reverse())}</details>`
+      : '<p class="empty">Keine Läufe mit Zeitangabe in diesem Zeitraum.</p>'}</section>
+    <section class="card"><h2>Bestzeiten</h2><p class="muted">Schnellster Lauf, dessen Gesamtdistanz passt (bis 5 % länger). Teilstrecken aus längeren Läufen zählen nicht.</p>
+      ${table(['Distanz', 'Zeit', 'min/km', 'Gelaufen'], bestTimes(runs).map(({ label, run }) => run
+        ? [label, `<strong>${clock(run.duration)}</strong>`, paceClock(run.duration / run.km), ran(run)] : [label, '—', '—', '—']))}
+      ${bestPaces(runs).length ? `<h3>Schnellste Pace nach Distanz</h3>
+      ${table(['Bereich', 'min/km', 'Gelaufen'], bestPaces(runs).map(({ label, run }) => [label, `<strong>${paceClock(run.duration / run.km)}</strong>`, ran(run)]))}` : ''}
+      <h3>Rekorde</h3>
+      ${table(['Rekord', 'Umfang', 'Wann'], [
+        ['Längster Lauf', `<strong>${km(top.longest.km)} km</strong>`, tableDate(top.longest.date)],
+        ['Stärkste Woche', `<strong>${km(top.week.km)} km</strong>`, `ab ${tableDate(top.week.key)}`],
+        ['Stärkster Monat', `<strong>${km(top.month.km)} km</strong>`, monthName(top.month.key)]])}</section>`;
+
+  drawCharts = () => {
+    barChart($('#weekChart'), weeks, 'Kilometer pro Woche', w => shortDate(w.key), weekLabel);
+    barChart($('#monthChart'), months, 'Kilometer pro Monat', m => monthName(m.key, { month: 'short' }), m => monthName(m.key));
+    if (trend.length) paceChart($('#paceChart'), trend, trendFrom, now);
+  };
+  drawCharts();
+}
+
+// Diagramme werden in echter Pixelbreite gezeichnet, damit die Schrift auf dem Handy lesbar bleibt.
+let drawCharts = () => {};
+addEventListener('resize', () => { clearTimeout(drawCharts.t); drawCharts.t = setTimeout(() => { if ($('#weekChart')) drawCharts(); }, 150); });
+
+const CHART = { height: 210, left: 40, right: 12, top: 20, bottom: 26 };
+function niceStep(max, ticks, steps) {
+  const fixed = steps.find(s => max / s <= ticks);
+  if (fixed) return fixed;
+  const pow = 10 ** Math.floor(Math.log10(max / ticks));
+  return [1, 2, 5, 10].map(f => f * pow).find(s => max / s <= ticks);
+}
+const svgOpen = (w, label) => `<svg width="${w}" height="${CHART.height}" viewBox="0 0 ${w} ${CHART.height}" role="group" aria-label="${esc(label)}">`;
+const gridLine = (w, y, text) => `<line class="grid" x1="${CHART.left}" x2="${w - CHART.right}" y1="${y}" y2="${y}"/><text x="${CHART.left - 6}" y="${y + 4}" text-anchor="end">${text}</text>`;
+
+function showTip(box, x, y, value, label) {
+  const tip = box.querySelector('.tip');
+  tip.replaceChildren(Object.assign(document.createElement('strong'), { textContent: value }), Object.assign(document.createElement('span'), { textContent: label }));
+  tip.hidden = false;
+  tip.style.left = Math.max(0, Math.min(box.clientWidth - tip.offsetWidth, x - tip.offsetWidth / 2)) + 'px';
+  tip.style.top = Math.max(0, y - tip.offsetHeight - 10) + 'px';
+}
+const hideTip = box => { box.querySelector('.tip').hidden = true; };
+
+function barChart(box, data, title, axisLabel, tipLabel) {
+  const w = box.clientWidth, { height, left, right, top, bottom } = CHART;
+  const max = Math.max(...data.map(d => d.km), 1), step = niceStep(max, 4, [1, 2, 5, 10, 20, 25, 50, 100]);
+  const yMax = Math.ceil(max / step) * step, base = height - bottom;
+  const y = v => base - v / yMax * (base - top), band = (w - left - right) / data.length, bw = Math.min(24, band * 0.65);
+  const every = band < 38 ? 2 : 1, peak = data.reduce((m, d) => d.km > m.km ? d : m, data[0]);
+  let svg = svgOpen(w, title);
+  for (let v = 0; v <= yMax; v += step) svg += gridLine(w, y(v), v);
+  data.forEach((d, i) => {
+    const cx = left + band * (i + 0.5), x = cx - bw / 2, h = base - y(d.km), r = Math.min(4, h), current = i === data.length - 1;
+    svg += `<g class="bar${current ? ' current' : ''}" tabindex="0" role="img" data-i="${i}" aria-label="${esc(tipLabel(d))}: ${km(d.km)} km, ${runCount(d.runs)}">
+      <rect class="hit" x="${cx - band / 2}" y="${top}" width="${band}" height="${base - top}"/>
+      ${h > 0 ? `<path d="M${x},${base}V${base - h + r}q0,${-r} ${r},${-r}H${x + bw - r}q${r},0 ${r},${r}V${base}Z"/>` : ''}
+      ${d.km > 0 && (d === peak || current) ? `<text class="cap" x="${cx}" y="${y(d.km) - 5}" text-anchor="middle">${km(Math.round(d.km))}</text>` : ''}
+      ${(data.length - 1 - i) % every ? '' : `<text x="${cx}" y="${height - 8}" text-anchor="middle">${esc(axisLabel(d))}</text>`}</g>`;
+  });
+  box.innerHTML = svg + '</svg><div class="tip" hidden></div>';
+  box.querySelectorAll('.bar').forEach(g => {
+    const i = +g.dataset.i, d = data[i];
+    g.onpointerenter = g.onfocus = () => showTip(box, left + band * (i + 0.5), y(d.km), `${km(d.km)} km`, `${tipLabel(d)} · ${runCount(d.runs)}`);
+    g.onpointerleave = g.onblur = () => hideTip(box);
+  });
+}
+
+function paceChart(box, points, from, to) {
+  const w = box.clientWidth, { height, left, right, top, bottom } = CHART, base = height - bottom;
+  const values = points.flatMap(p => [p.pace, p.avg]), lo = Math.min(...values), hi = Math.max(...values);
+  const step = niceStep(Math.max(hi - lo, 30), 4, [10, 15, 30, 60, 120, 300]);
+  const yMin = Math.floor(lo / step) * step, yMax = Math.max(Math.ceil(hi / step) * step, yMin + step);
+  const day = s => Math.round(dateOf(s) / 864e5), days = day(to) - day(from);
+  // Schnellere Pace (weniger Sekunden) liegt oben
+  const x = s => left + 6 + (day(s) - day(from)) / days * (w - left - right - 12), y = v => top + (v - yMin) / (yMax - yMin) * (base - top);
+  let svg = svgOpen(w, 'Pace-Trend');
+  for (let v = yMin; v <= yMax; v += step) svg += gridLine(w, y(v), paceClock(v));
+  const firsts = Array.from({ length: 13 }, (_, i) => { const d = dateOf(from.slice(0, 7) + '-01'); d.setMonth(d.getMonth() + i); return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), '01'].join('-'); }).filter(s => s >= from && s <= to);
+  firsts.forEach((s, i) => { if (!(i % (w < 480 ? 3 : 1)) && x(s) < w - 24) svg += `<text x="${x(s)}" y="${height - 8}" text-anchor="middle">${monthName(s.slice(0, 7), { month: 'short' })}</text>`; });
+  svg += points.map(p => `<circle class="dot" cx="${x(p.date)}" cy="${y(p.pace)}" r="4"/>`).join('');
+  svg += `<path class="trend" d="${points.map((p, i) => `${i ? 'L' : 'M'}${x(p.date).toFixed(1)},${y(p.avg).toFixed(1)}`).join('')}"/>
+    <line class="cross" y1="${top}" y2="${base}" hidden/>
+    <rect class="hit" tabindex="0" role="img" aria-label="Pace-Trend, mit Pfeiltasten durch die Läufe blättern" x="${left}" y="${top}" width="${w - left - right}" height="${base - top}"/></svg><div class="tip" hidden></div>`;
+  box.innerHTML = svg;
+  const cross = box.querySelector('.cross'), hit = box.querySelector('.hit');
+  let active = points.length - 1;
+  const show = i => {
+    active = i; const p = points[i], px = x(p.date);
+    cross.setAttribute('x1', px); cross.setAttribute('x2', px); cross.removeAttribute('hidden');
+    const text = `${longDate(p.date)} · ${km(p.km)} km · 28-Tage-Schnitt ${paceClock(p.avg)}`;
+    showTip(box, px, y(p.pace), `${paceClock(p.pace)} /km`, text);
+    hit.setAttribute('aria-label', `Pace ${paceClock(p.pace)} pro km, ${text}`);
+  };
+  const hide = () => { cross.setAttribute('hidden', ''); hideTip(box); };
+  hit.onpointermove = hit.onpointerdown = e => {
+    const rect = box.getBoundingClientRect(), mx = e.clientX - rect.left, my = e.clientY - rect.top;
+    // Nächster Tag zählt zuerst, bei mehreren Läufen am selben Tag entscheidet die Höhe
+    const dist = p => Math.abs(x(p.date) - mx) * 1000 + Math.abs(y(p.pace) - my);
+    show(points.reduce((m, p, i) => dist(p) < dist(points[m]) ? i : m, 0));
+  };
+  hit.onpointerleave = hit.onblur = hide;
+  hit.onfocus = () => show(active);
+  hit.onkeydown = e => {
+    const move = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (move) { e.preventDefault(); show(Math.max(0, Math.min(points.length - 1, active + move))); }
   };
 }
 

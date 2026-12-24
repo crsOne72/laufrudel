@@ -11,8 +11,9 @@ Privates Lauf- und Trainingstool für mich und eingeladene Freunde. Browserbasie
 - **Rudel-Modus**: Mit Firebase-Konfiguration Anmeldung per E-Mail/Passwort und Freigabeliste `allowedUsers`.
 
 - **Garmin Personal API**: Unter Konto den eigenen Schlüssel aus [Garmin Connect](https://connect.garmin.com/app/settings/personalApiToken) und sein Ablaufdatum eintragen. Danach holt „Von Garmin abrufen“ im Feed die Läufe seit dem letzten Abruf. Der Schlüssel bleibt nur im Browser des Geräts. Weil Garmin Abrufe direkt von Webseiten blockiert (CORS) und Cloud-Servern keine Token gibt, läuft der Abruf über den kleinen Helfer [`tools/garmin-helfer.py`](tools/garmin-helfer.py) auf dem eigenen Rechner: `python garmin-helfer.py` starten (nur Python 3, keine Pakete). Er lauscht nur auf 127.0.0.1, lässt nur die Laufrudel-Seite zu, reicht nur Token-Tausch und Aktivitätsliste weiter und speichert nichts. 14 Tage vor Ablauf erinnert die App an einen neuen Schlüssel.
+- **Analytik** (eigene Läufe): Kilometer pro Woche und Monat, Pace-Trend mit 28-Tage-Schnitt, Bestzeiten über 5 km, 10 km, Halbmarathon und Marathon, schnellste Pace je Distanzbereich, längster Lauf, stärkste Woche und stärkster Monat. Bestzeiten zählen ganze Läufe mit passender Distanz, weil keine Zwischenzeiten gespeichert werden.
 
-Noch nicht enthalten: Trainingsplan-Generator und Analytik aus dem Laufplaner, Rennplanung, ICS-Export.
+Noch nicht enthalten: Trainingsplan-Generator, Herzfrequenzzonen, Trainingsbelastung und Rennzeit-Prognosen aus dem Laufplaner, Rennplanung, ICS-Export.
 
 ## Lokal starten
 
@@ -40,9 +41,9 @@ Unter **Settings → Pages → Build and deployment → Source** „GitHub Actio
 
 | Datei | Inhalt |
 |---|---|
-| `src/model.js` | Reine Logik: Datum, Läufe prüfen, Challenge-Fortschritt, HM-Vorlage |
+| `src/model.js` | Reine Logik: Datum, Läufe prüfen, Analytik, Challenge-Fortschritt, HM-Vorlage |
 | `src/importer.js` | FIT/TCX/GPX/CSV-Import (aus HM_Challenge übernommen und um CSV erweitert) |
 | `src/garmin.js` | Garmin Personal API: Schlüssel lokal, Token, Aktivitäten abrufen |
 | `src/store.js` | Datenhaltung: Probemodus (localStorage) oder Firebase, gleiche Schnittstelle |
-| `src/app.js` | Oberfläche: Feed, Challenges, Konto |
+| `src/app.js` | Oberfläche: Feed, Challenges, Analytik, Konto |
 | `firestore.rules` | Zugriffsregeln, siehe [Datenmodell](docs/DATENMODELL.md) |
