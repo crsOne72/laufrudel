@@ -3,9 +3,10 @@ import { createStore } from './store.js';
 import { readFile } from './importer.js';
 import * as garmin from './garmin.js';
 import {
-  cleanRun, editRun, cleanChallenge, sameActivity, byNewest, progress, hmSeries, weeklyKm, monday,
-  challengeSpan, KINDS, today, add, fmtDate, km, clock, pace, paceClock, seconds,
-  weeklyVolume, monthlyVolume, paceTrend, bestTimes, bestPaces, peaks, dateOf
+  cleanRun, editRun, cleanChallenge, sameActivity, byNewest, progress, hmSeries, monday,
+  challengeSpan, KINDS, today, add, fmtDate, km, clock, paceClock, seconds,
+  weeklyVolume, monthlyVolume, paceTrend, bestTimes, bestPaces, peaks, dateOf,
+  shortClock, weekRange, runTitle, initials, weekSummary, challengePhase
 } from './model.js';
 
 const $ = s => document.querySelector(s);
@@ -13,27 +14,52 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const app = $('#app'), modal = $('#modal');
 
 // runs: Feed (begrenzt) · challengeRuns: alle Läufe im Zeitraum der Challenges
+// weekRuns: Läufe aller Mitglieder in dieser und den vier Wochen davor (Wochenübersicht, Rudel)
 // myRuns: alle eigenen Läufe für die Analytik, erst beim Öffnen geladen (null = noch nicht)
-const state = { store: null, user: null, allowed: false, profiles: {}, runs: [], challengeRuns: [], challenges: [], myRuns: null };
+const state = { store: null, user: null, allowed: false, profiles: {}, runs: [], challengeRuns: [], weekRuns: [], challenges: [], myRuns: null };
+const PAGE = 10;
+const feed = { owner: 'all', limit: PAGE };
 const nameOf = uid => state.profiles[uid]?.name || 'Unbekannt';
 const isMine = x => x.owner === state.user?.uid;
 
 function notice(text, bad = false) {
-  const n = $('#notice'); n.textContent = text; n.className = bad ? 'bad show' : 'show';
-  clearTimeout(notice.t); notice.t = setTimeout(() => n.className = '', 4000);
+  const n = $('#notice'); n.textContent = text; n.className = bad ? 'bad' : '';
+  // Als Popover liegt die Meldung auch über einem offenen Dialog
+  if (n.matches(':popover-open')) n.hidePopover();
+  n.showPopover();
+  clearTimeout(notice.t); notice.t = setTimeout(() => n.hidePopover(), 4000);
 }
 async function guarded(fn) {
   try { await fn(); } catch (e) { console.error(e); notice(e.message || String(e), true); }
 }
-function openModal(title, html) { $('#modalTitle').textContent = title; $('#body').innerHTML = html; modal.showModal(); }
+function openModal(title, html) { $('#modalTitle').textContent = title; $('#body').innerHTML = html; if (!modal.open) modal.showModal(); modal.scrollTop = 0; }
 const closeModal = () => modal.close();
+
+// ---------- Bausteine ----------
+const ICONS = {
+  trophy: 'M7 3H17V9C17 17 7 17 7 9ZM7 5H3V7Q3 12 8 12M17 5H21V7Q21 12 16 12M12 15V20M7 21H17',
+  plus: 'M12 5V19M5 12H19', down: 'm6 9 6 6 6-6', pulse: 'M2 12H7L10 3L14 21L17 12H22',
+  filter: 'M3 7H8M12 7H21M3 17H13M17 17H21M8 5H12V9H8ZM13 15H17V19H13Z',
+  people: 'M16 21V19Q16 15 12 15H6Q2 15 2 19V21M13 7A4 4 0 1 1 5 7A4 4 0 1 1 13 7M17 3Q23 7 17 11M19 15Q22 16 22 21',
+  edit: 'M4 20H8L20 8L16 4L4 16ZM13 7L17 11', sync: 'M20 11A8 8 0 0 0 5 8M4 4V8H8M4 13A8 8 0 0 0 19 16M20 20V16H16'
+};
+const icon = k => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[k]}"/></svg>`;
+const n1 = n => km(+n.toFixed(1));
+// Farbe hängt an der UID und bleibt deshalb auch bei Namensänderungen gleich
+const avatar = uid => `<span class="avatar a${[...String(uid)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 6}" aria-hidden="true">${esc(initials(state.profiles[uid]?.name))}</span>`;
+const you = uid => uid === state.user?.uid ? ' (du)' : '';
+const meter = (share, cls = '') => `<span class="meter ${cls}"><i style="width:${(Math.min(1, share) * 100).toFixed(1)}%"></i></span>`;
+const banner = (title, text, actions = '') => `<section class="hero slim"><div><h1><i class="slash"></i>${title}</h1><p>${text}</p></div>${actions ? `<div class="actions">${actions}</div>` : ''}</section>`;
 
 // ---------- Laden ----------
 async function reload() {
-  const [profiles, runs, challenges] = await Promise.all([state.store.profiles(), state.store.runs(), state.store.challenges()]);
+  const week = monday(today());
+  const [profiles, runs, challenges, weekRuns] = await Promise.all([
+    state.store.profiles(), state.store.runs(), state.store.challenges(), state.store.runsBetween(add(week, -28), add(week, 6))
+  ]);
   const span = challengeSpan(challenges);
   const challengeRuns = span ? await state.store.runsBetween(span.from, span.to) : [];
-  Object.assign(state, { profiles, runs: runs.sort(byNewest), challengeRuns, challenges, myRuns: null });
+  Object.assign(state, { profiles, runs: runs.sort(byNewest), challengeRuns, weekRuns, challenges, myRuns: null });
   render();
 }
 
@@ -43,43 +69,81 @@ const route = () => (location.hash.slice(1) || 'feed');
 
 function render() {
   const r = route();
-  document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('active', b.dataset.nav === r));
+  document.querySelectorAll('[data-nav]').forEach(b => {
+    b.classList.toggle('active', b.dataset.nav === r);
+    b.dataset.nav === r ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
+  });
+  const member = !!(state.user && state.allowed);
+  document.body.classList.toggle('guest', !member);
+  $('.account').innerHTML = member ? avatar(state.user.uid) + icon('down') : '';
   $('#mode').textContent = state.store?.mode === 'cloud' ? 'Rudel-Modus (Firebase)' : 'Probemodus: nur dieser Browser';
   if (!state.user || !state.allowed) return viewAccount();
   (views[r] || viewFeed)();
 }
 
+function dayName(date) {
+  if (date === today()) return 'Heute';
+  if (date === add(today(), -1)) return 'Gestern';
+  return fmtDate(date, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+}
+
 function runCard(r) {
-  return `<li class="run">
-    <div class="who">${esc(nameOf(r.owner))}</div>
-    <div class="what"><strong>${km(r.km)} km</strong> · ${clock(r.duration)} · ${pace(r)}${r.hr ? ` · ♥ ${r.hr}` : ''}</div>
-    <div class="when">${fmtDate(r.date, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })} <span class="tag">${esc(r.source)}</span>${r.edited ? ' <span class="tag" title="nachträglich korrigiert">bearbeitet</span>' : ''}</div>
-    ${r.note ? `<div class="note">${esc(r.note)}</div>` : ''}
-    ${isMine(r) ? `<div class="own"><button class="link" data-edit-run="${esc(r.id)}">bearbeiten</button> <button class="link" data-del-run="${esc(r.id)}">löschen</button></div>` : ''}
+  const metric = (label, value, unit = '') => `<div><small>${label}</small><b>${value}${unit ? ` <span>${unit}</span>` : ''}</b></div>`;
+  return `<li class="run panel">
+    <div class="between"><div class="person">${avatar(r.owner)}<div><b>${esc(nameOf(r.owner))}${you(r.owner)}</b>
+      <span class="small">${dayName(r.date)} · ${esc(r.source)}${r.edited ? ' · <span title="nachträglich korrigiert">bearbeitet</span>' : ''}</span></div></div>
+      ${isMine(r) ? `<button class="iconbtn" data-edit-run="${esc(r.id)}" aria-label="Lauf bearbeiten oder löschen" title="Bearbeiten oder löschen">${icon('edit')}</button>` : ''}</div>
+    <h3>${runTitle(r)}</h3>
+    <div class="metrics">${metric('Distanz', km(r.km), 'km')}${metric('Pace', r.duration ? paceClock(r.duration / r.km) : '—', r.duration ? '/km' : '')}${metric('Zeit', shortClock(r.duration))}${r.hr ? metric('Ø Puls', r.hr, 'bpm') : ''}${r.up ? metric('Anstieg', r.up, 'm') : ''}</div>
+    ${r.note ? `<p class="note">${esc(r.note)}</p>` : ''}
   </li>`;
 }
 
+function weekHero() {
+  const w = weekSummary(state.weekRuns.filter(isMine)), share = w.avg ? w.km / w.avg : 0;
+  return `<section class="hero week"><div>
+    <div class="weekline"><h1 class="eyebrow"><i class="slash"></i>Deine Woche</h1><span class="date">${weekRange(w.key)}</span></div>
+    <div class="distance">${n1(w.km)}<span>km</span></div>
+    <div class="summary"><div><b>${w.runs}</b><small>${w.runs === 1 ? 'Lauf' : 'Läufe'}</small></div><div><b>${w.duration ? clock(w.duration) : '—'}</b><small>Laufzeit</small></div><div><b>${w.pace ? paceClock(w.pace) + ' /km' : '—'}</b><small>Ø Pace</small></div></div>
+    ${w.avg ? `<div class="goal"><div class="between"><span>Dein 4-Wochen-Schnitt: ${n1(w.avg)} km</span><b>${Math.floor(share * 100)} %</b></div>${meter(share)}</div>` : ''}
+  </div></section>`;
+}
+
+function roster() {
+  const week = monday(today()), sums = Object.fromEntries(Object.keys(state.profiles).map(uid => [uid, 0]));
+  for (const r of state.weekRuns) if (monday(r.date) === week) sums[r.owner] = (sums[r.owner] || 0) + r.km;
+  return `<ul class="panel roster">${Object.entries(sums).sort((a, b) => b[1] - a[1] || nameOf(a[0]).localeCompare(nameOf(b[0]), 'de'))
+    .map(([uid, sum]) => `<li class="between"><div class="person">${avatar(uid)}<b>${esc(nameOf(uid))}${you(uid)}</b></div><b>${n1(sum)} km</b></li>`).join('')}</ul>`;
+}
+
 function viewFeed() {
-  const mine = state.runs.filter(isMine);
-  const thisWeek = weeklyKm(mine)[monday(today())] || 0;
-  app.innerHTML = `
-    <section class="bar">
-      <div><h1>Lauf-Feed</h1><p class="muted">Diese Woche: <strong>${km(thisWeek)} km</strong> · ${mine.length} eigene Läufe im Feed</p></div>
-      <div class="actions">
-        ${garmin.settings()?.key ? '<button id="garminSync">Von Garmin abrufen</button>' : ''}
-        <button class="primary" id="addRun">Lauf eintragen</button>
-        <label class="button">Datei importieren<input type="file" id="file" accept=".fit,.tcx,.gpx,.csv" hidden></label>
-      </div>
-    </section>
-    ${garminReminder()}
-    ${state.runs.length ? `<ul class="feed">${state.runs.map(runCard).join('')}</ul>`
-      : `<p class="empty">Noch keine Läufe. Trag deinen ersten Lauf ein oder importiere eine Garmin-Datei (FIT, TCX, GPX oder die Aktivitäten-CSV aus Garmin Connect).</p>`}`;
-  $('#addRun').onclick = manualDialog;
-  if ($('#garminSync')) $('#garminSync').onclick = () => guarded(syncGarmin);
-  $('#file').onchange = e => guarded(() => importDialog(e.target.files[0]));
-  const runById = id => state.runs.find(r => r.id === id && isMine(r));
-  app.querySelectorAll('[data-edit-run]').forEach(b => b.onclick = () => { const r = runById(b.dataset.editRun); if (r) editDialog(r); });
-  app.querySelectorAll('[data-del-run]').forEach(b => b.onclick = () => { const r = runById(b.dataset.delRun); if (r) guarded(() => deleteRun(r)); });
+  const owners = [...new Set(state.runs.map(r => r.owner))].filter(uid => uid !== state.user.uid).sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'de'));
+  if (feed.owner !== 'all' && feed.owner !== state.user.uid && !owners.includes(feed.owner)) feed.owner = 'all';
+  const runs = state.runs.filter(r => feed.owner === 'all' || r.owner === feed.owner);
+  const open = state.challenges.filter(c => challengePhase(c).phase !== 'over').sort(byStart);
+  const joined = open.filter(isIn), shown = (joined.length ? joined : open).slice(0, 2);
+  const option = (value, label) => `<option value="${esc(value)}"${feed.owner === value ? ' selected' : ''}>${esc(label)}</option>`;
+  app.innerHTML = `${weekHero()}${garminReminder()}
+    <div class="columns">
+      <section class="col-challenges"><div class="sectionhead"><h2>${icon('trophy')}Challenges</h2><a class="more" href="#challenges">Alle ansehen</a></div>
+        ${shown.length ? `<div class="chlist">${shown.map(challengeCard).join('')}</div>` : '<p class="panel empty">Gerade läuft keine Challenge.</p>'}</section>
+      <section class="col-feed"><div class="sectionhead"><h2>${icon('pulse')}Rudel-Feed</h2><div class="actions">
+          ${garmin.settings()?.key ? `<button class="secondary sync" id="garminSync" aria-label="Von Garmin abrufen" title="Von Garmin abrufen">${icon('sync')}<span>Garmin abrufen</span></button>` : ''}
+          <label class="filter">${icon('filter')}<select id="filter" aria-label="Läufe filtern">${option('all', 'Alle Läufe')}${option(state.user.uid, 'Meine Läufe')}${owners.map(uid => option(uid, nameOf(uid))).join('')}</select>${icon('down')}</label></div></div>
+        ${runs.length ? `<ul class="feed">${runs.slice(0, feed.limit).map(runCard).join('')}</ul>`
+          : `<p class="panel empty">${state.runs.length ? 'Keine Läufe in dieser Auswahl.' : 'Noch keine Läufe. Trag deinen ersten Lauf ein oder importiere eine Garmin-Datei (FIT, TCX, GPX oder die Aktivitäten-CSV aus Garmin Connect).'}</p>`}
+        ${runs.length > feed.limit ? '<button class="secondary wide" id="moreRuns">Weitere Läufe anzeigen</button>' : ''}</section>
+      <section class="col-roster"><div class="sectionhead"><h2>${icon('people')}Dein Rudel</h2><small>Diese Woche</small></div>${roster()}</section>
+    </div>`;
+  if ($('#garminSync')) $('#garminSync').onclick = () => guarded(() => syncGarmin());
+  $('#filter').onchange = e => { Object.assign(feed, { owner: e.target.value, limit: PAGE }); render(); $('#filter').focus(); };
+  if ($('#moreRuns')) $('#moreRuns').onclick = () => {
+    const first = feed.limit; feed.limit += PAGE * 2; render();
+    // Fokus auf den ersten neuen Lauf, damit man mit der Tastatur dort weiterliest
+    const next = app.querySelectorAll('.run')[first]; if (next) { next.tabIndex = -1; next.focus({ preventScroll: true }); }
+  };
+  app.querySelectorAll('[data-edit-run]').forEach(b => b.onclick = () => { const r = state.runs.find(x => x.id === b.dataset.editRun && isMine(x)); if (r) editDialog(r); });
+  bindChallenges();
 }
 
 async function deleteRun(r) {
@@ -99,7 +163,7 @@ function editDialog(r) {
     <label>Ø Puls<input name="hr" inputmode="numeric" value="${esc(r.hr ?? '')}" placeholder="optional"></label>
     <label>Höhenmeter<input name="up" inputmode="numeric" value="${esc(r.up ?? '')}" placeholder="optional"></label>
     <label>Notiz<input name="note" maxlength="500" value="${esc(r.note ?? '')}" placeholder="optional"></label>
-    <div class="actions"><button class="primary">Speichern</button><button type="button" id="editDelete">Lauf löschen</button></div></form>`);
+    <div class="actions"><button class="primary">Speichern</button><button type="button" class="danger" id="editDelete">Lauf löschen</button></div></form>`);
   $('#editDelete').onclick = () => guarded(() => deleteRun(r));
   $('#editForm').onsubmit = e => {
     e.preventDefault();
@@ -118,7 +182,16 @@ function manualDialog() {
     <label>Distanz (km)<input name="km" inputmode="decimal" placeholder="10,5" required></label>
     <label>Dauer<input name="duration" placeholder="52:30 oder 1:52:30"></label>
     <label>Notiz<input name="note" maxlength="500" placeholder="optional"></label>
-    <button class="primary">Speichern</button></form>`);
+    <button class="primary">Lauf speichern</button></form>
+    <h3>Oder übernehmen</h3>
+    <div class="importers"><label class="button secondary" tabindex="0">Datei importieren<input type="file" id="file" accept=".fit,.tcx,.gpx,.csv" hidden></label>
+      ${garmin.settings()?.key ? '<button class="secondary" id="dialogSync">Von Garmin abrufen</button>' : '<a class="button secondary" id="garminSetup" href="#konto">Garmin einrichten</a>'}</div>
+    <p class="muted small">FIT, TCX, GPX oder die Aktivitäten-CSV aus Garmin Connect.</p>`);
+  const file = $('#file');
+  file.onchange = () => { const chosen = file.files[0]; file.value = ''; guarded(() => importDialog(chosen)); };
+  file.parentElement.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); file.click(); } };
+  if ($('#dialogSync')) $('#dialogSync').onclick = () => { closeModal(); guarded(() => syncGarmin()); };
+  if ($('#garminSetup')) $('#garminSetup').onclick = closeModal;
   $('#runForm').onsubmit = e => {
     e.preventDefault();
     guarded(async () => {
@@ -148,7 +221,6 @@ async function syncGarmin(range = garmin.defaultRange()) {
 async function importDialog(file) {
   if (!file) return;
   const { runs, skipped } = await readFile(file);
-  $('#file').value = '';
   if (!runs.length) throw Error('In der Datei wurde kein Lauf gefunden.');
   await previewImport(runs, skipped, 'Import prüfen');
 }
@@ -181,44 +253,80 @@ async function previewImport(runs, skipped, title, onDone = () => {}) {
   });
 }
 
+const byStart = (a, b) => a.from.localeCompare(b.from) || a.title.localeCompare(b.title, 'de');
+const isIn = c => c.participants.includes(state.user.uid);
+
+// Abzeichen: Zahl und Farbe ergeben sich aus Art und Ziel der Challenge
+function badge(c) {
+  const hm = c.kind === 'months' && c.minKm >= 21 && c.minKm <= 21.2;
+  const text = hm ? '21,1' : c.target >= 1000 ? n1(c.target / 1000) + 'k' : km(Math.round(c.target));
+  const unit = hm ? 'HM' : { distance: 'KM', count: 'LÄUFE', months: 'MONATE' }[c.kind];
+  return `<svg class="badge k-${c.kind}" viewBox="0 0 72 76" aria-hidden="true">
+    <path class="shield" d="M36 1 66 13 68 45 56 63 36 75 16 63 4 45 6 13Z"/>
+    <path class="edge" d="M36 5 62 16 64 44 53 60 36 70 19 60 8 44 10 16ZM18 22H54M25 57H47"/>
+    <path class="star" d="M36 10l2 4 5 1-4 3 1 4-4-2-4 2 1-4-4-3 5-1ZM31 61h10l-5 5Z"/>
+    <text class="num" transform="rotate(-8,36,37)" x="35" y="45" font-size="${text.length > 3 ? 23 : 28}">${text}</text>
+    <text class="unit" x="36" y="54.5">${unit}</text></svg>`;
+}
+
+function phaseText(c) {
+  const { phase, days } = challengePhase(c), inDays = `${days} ${days === 1 ? 'Tag' : 'Tage'}`;
+  return phase === 'over' ? 'Beendet' : phase === 'soon' ? `Startet in ${inDays}${days === 1 ? '' : 'n'}` : days ? `Noch ${inDays}` : 'Letzter Tag';
+}
+
 function challengeCard(c) {
-  const kind = KINDS[c.kind];
-  const joined = c.participants.includes(state.user.uid);
-  const rows = progress(c, state.challengeRuns).map(p => `<li>
-      <span class="who">${esc(nameOf(p.uid))}${p.done ? ' ✓' : ''}</span>
-      <span class="meter"><span style="width:${(p.share * 100).toFixed(1)}%"></span></span>
-      <span class="val">${km(p.value)} / ${km(c.target)} ${kind.unit}</span></li>`).join('');
-  return `<article class="challenge">
-    <h2>${esc(c.title)}</h2>
-    <p class="muted">${fmtDate(c.from, { day: 'numeric', month: 'short', year: 'numeric' })} – ${fmtDate(c.to, { day: 'numeric', month: 'short', year: 'numeric' })} · ${kind.label}${c.minKm ? ` (ab ${km(c.minKm)} km)` : ''} · von ${esc(nameOf(c.owner))}</p>
+  const unit = KINDS[c.kind].unit, me = state.user.uid, joined = isIn(c);
+  // Eigener Stand auch ohne Teilnahme, damit man sieht, wie weit man schon wäre
+  const p = progress({ ...c, participants: [me] }, state.challengeRuns)[0];
+  const team = c.participants.slice(0, 5), more = c.participants.length - team.length;
+  return `<article class="panel challenge k-${c.kind}">
+    ${badge(c)}
+    <div class="ctitle"><button data-open-ch="${esc(c.id)}">${esc(c.title)}</button><span class="small">${KINDS[c.kind].label}${c.minKm ? ` ab ${km(+c.minKm.toFixed(1))} km` : ''}</span></div>
+    <div class="between cprogress"><span><strong>${km(p.value)}</strong> / ${km(c.target)} ${unit}</span><b>${p.done && joined ? '✓ Geschafft' : Math.floor(p.share * 100) + ' %'}</b></div>
+    ${meter(p.share)}
+    <div class="between chfoot"><span class="stack" role="img" aria-label="${c.participants.length} dabei">${team.map(avatar).join('')}${more > 0 ? `<small>+${more}</small>` : ''}</span>
+      <span class="small">${phaseText(c)}</span>
+      ${joined || challengePhase(c).phase === 'over' ? '' : `<button class="primary" data-join="${esc(c.id)}">Mitmachen</button>`}</div></article>`;
+}
+
+function bindChallenges() {
+  const byId = id => state.challenges.find(c => c.id === id);
+  app.querySelectorAll('[data-open-ch]').forEach(b => b.onclick = () => challengeDetails(byId(b.dataset.openCh)));
+  app.querySelectorAll('[data-join]').forEach(b => b.onclick = () => participate(byId(b.dataset.join), true));
+}
+const participate = (c, on) => guarded(async () => {
+  await state.store.setParticipation(c.id, on); closeModal(); notice(on ? 'Du bist dabei!' : 'Du bist ausgestiegen.'); await reload();
+});
+
+function challengeDetails(c) {
+  const unit = KINDS[c.kind].unit, joined = isIn(c);
+  const rows = progress(c, state.challengeRuns).map(p => `<li><div class="between"><div class="person">${avatar(p.uid)}<b>${esc(nameOf(p.uid))}${you(p.uid)}${p.done ? ' ✓' : ''}</b></div>
+    <small>${km(p.value)} / ${km(c.target)} ${unit}</small></div>${meter(p.share)}</li>`).join('');
+  openModal(c.title, `<div class="chhead">${badge(c)}<div><b>${km(c.target)} ${unit}${c.minKm ? ` ab ${km(c.minKm)} km` : ''}</b>
+      <span class="small">${longDate(c.from)} – ${longDate(c.to)}<br>${phaseText(c)} · von ${esc(nameOf(c.owner))}</span></div></div>
     ${c.description ? `<p>${esc(c.description)}</p>` : ''}
-    <ul class="progress">${rows || '<li class="muted">Noch niemand dabei.</li>'}</ul>
-    <div class="actions">
-      ${isMine(c) ? `<button class="link" data-del-ch="${esc(c.id)}">löschen</button>`
-        : `<button data-join="${esc(c.id)}" data-on="${joined ? '' : '1'}">${joined ? 'Aussteigen' : 'Mitmachen'}</button>`}
-    </div></article>`;
+    <h3>Fortschritt im Rudel</h3><ul class="progress k-${c.kind}">${rows || '<li class="muted">Noch niemand dabei.</li>'}</ul>
+    <div class="actions">${joined ? '' : '<button class="primary" id="chJoin">Mitmachen</button>'}
+      ${isMine(c) ? '<button class="danger" id="chDelete">Challenge löschen</button>' : joined ? '<button class="secondary" id="chLeave">Aussteigen</button>' : ''}</div>`);
+  if ($('#chJoin')) $('#chJoin').onclick = () => participate(c, true);
+  if ($('#chLeave')) $('#chLeave').onclick = () => participate(c, false);
+  if ($('#chDelete')) $('#chDelete').onclick = () => guarded(async () => {
+    if (!confirm('Diese Challenge für alle löschen?')) return;
+    await state.store.deleteChallenge(c.id); closeModal(); notice('Challenge gelöscht.'); await reload();
+  });
 }
 
 function viewChallenges() {
   const hasHm = state.challenges.some(c => c.kind === 'months' && c.minKm >= 21 && c.from === '2027-01-01');
-  app.innerHTML = `
-    <section class="bar">
-      <div><h1>Challenges</h1><p class="muted">Gemeinsame Ziele im Rudel. Jeder kann eigene anlegen.</p></div>
-      <div class="actions">
-        ${hasHm ? '' : '<button id="hm">12-HM-Serie 2027 anlegen</button>'}
-        <button class="primary" id="newCh">Neue Challenge</button>
-      </div>
-    </section>
-    ${state.challenges.length ? state.challenges.sort((a, b) => a.from.localeCompare(b.from)).map(challengeCard).join('') : '<p class="empty">Noch keine Challenges.</p>'}`;
+  const all = [...state.challenges].sort(byStart), over = c => challengePhase(c).phase === 'over';
+  const section = (title, list) => list.length ? `<h2 class="space">${title}</h2><div class="grid2">${list.map(challengeCard).join('')}</div>` : '';
+  app.innerHTML = `${banner('Challenges', 'Gemeinsame Ziele im Rudel. Jeder kann eigene anlegen.',
+      `<button class="primary" id="newCh">${icon('plus')}Neue Challenge</button>${hasHm ? '' : '<button class="ghost" id="hm">12-HM-Serie 2027 anlegen</button>'}`)}
+    ${all.length ? section('Du bist dabei', all.filter(c => !over(c) && isIn(c))) + section('Zum Mitmachen', all.filter(c => !over(c) && !isIn(c))) + section('Beendet', all.filter(over).reverse())
+      : '<p class="panel empty space">Noch keine Challenges.</p>'}`;
   if (!hasHm) $('#hm').onclick = () => guarded(async () => { await state.store.saveChallenge(hmSeries(state.user.uid)); notice('12-HM-Serie angelegt.'); await reload(); });
   $('#newCh').onclick = challengeDialog;
-  app.querySelectorAll('[data-join]').forEach(b => b.onclick = () => guarded(async () => {
-    await state.store.setParticipation(b.dataset.join, !!b.dataset.on); await reload();
-  }));
-  app.querySelectorAll('[data-del-ch]').forEach(b => b.onclick = () => guarded(async () => {
-    if (!confirm('Diese Challenge für alle löschen?')) return;
-    await state.store.deleteChallenge(b.dataset.delCh); await reload();
-  }));
+  bindChallenges();
 }
 
 function challengeDialog() {
@@ -261,13 +369,13 @@ async function loadMyRuns() {
 
 function viewAnalytics() {
   if (!state.myRuns) {
-    app.innerHTML = '<h1>Analytik</h1><p class="empty">Lädt deine Läufe …</p>';
+    app.innerHTML = banner('Deine Statistik', 'Nur deine eigenen Läufe.') + '<p class="empty">Lädt deine Läufe …</p>';
     guarded(loadMyRuns);
     return;
   }
   const runs = state.myRuns, now = today();
   if (!runs.length) {
-    app.innerHTML = '<h1>Analytik</h1><p class="empty">Noch keine eigenen Läufe. Sobald du welche einträgst oder importierst, siehst du hier Umfänge, Pace-Trend und Bestzeiten.</p>';
+    app.innerHTML = banner('Deine Statistik', 'Nur deine eigenen Läufe.') + '<p class="panel empty space">Noch keine eigenen Läufe. Sobald du welche einträgst oder importierst, siehst du hier Umfänge, Pace-Trend und Bestzeiten.</p>';
     return;
   }
   const weeks = weeklyVolume(runs, 12, now), months = monthlyVolume(runs, 12, now);
@@ -276,31 +384,30 @@ function viewAnalytics() {
   const fullWeeks = weeks.slice(-5, -1), avgWeek = fullWeeks.reduce((s, w) => s + w.km, 0) / 4;
   const top = peaks(runs);
   const tile = (label, value, sub) => `<div class="tile"><span class="muted">${label}</span><strong>${value}</strong><span class="muted">${sub}</span></div>`;
-  const round = n => km(+n.toFixed(1));
-  const weekLabel = w => `${shortDate(w.key)} bis ${shortDate(add(w.key, 6))}`;
+    const weekLabel = w => `${shortDate(w.key)} bis ${shortDate(add(w.key, 6))}`;
 
   app.innerHTML = `
-    <h1>Analytik</h1><p class="muted">${runCount(runs.length)} seit ${longDate(runs.reduce((m, r) => r.date < m ? r.date : m, now))}. Nur deine eigenen.</p>
+    ${banner('Deine Statistik', `${runCount(runs.length)} seit ${longDate(runs.reduce((m, r) => r.date < m ? r.date : m, now))}. Nur deine eigenen.`)}
     <section class="tiles">
-      ${tile('Diese Woche', `${round(weeks.at(-1).km)} km`, runCount(weeks.at(-1).runs))}
-      ${tile('Schnitt pro Woche', `${round(avgWeek)} km`, 'letzte 4 volle Wochen')}
-      ${tile('Dieser Monat', `${round(months.at(-1).km)} km`, runCount(months.at(-1).runs))}
-      ${tile(`Jahr ${year}`, `${round(yearKm)} km`, 'bis heute')}
+      ${tile('Diese Woche', `${n1(weeks.at(-1).km)} km`, runCount(weeks.at(-1).runs))}
+      ${tile('Schnitt pro Woche', `${n1(avgWeek)} km`, 'letzte 4 volle Wochen')}
+      ${tile('Dieser Monat', `${n1(months.at(-1).km)} km`, runCount(months.at(-1).runs))}
+      ${tile(`Jahr ${year}`, `${n1(yearKm)} km`, 'bis heute')}
     </section>
-    <section class="card"><h2>Kilometer pro Woche</h2><p class="muted">Letzte 12 Wochen, Beginn jeweils Montag. Der helle Balken läuft noch.</p>
+    <div class="grid2"><section class="card"><h2>Kilometer pro Woche</h2><p class="muted">Letzte 12 Wochen, Beginn jeweils Montag. Der helle Balken läuft noch.</p>
       <div class="chart" id="weekChart"></div>
       <details><summary>Als Tabelle</summary>${table(['Woche', 'km', 'Läufe', 'Zeit'], weeks.map(w => [weekLabel(w), km(w.km), w.runs, w.duration ? clock(w.duration) : '—']).reverse())}</details></section>
     <section class="card"><h2>Kilometer pro Monat</h2><p class="muted">Letzte 12 Monate. Der helle Balken läuft noch.</p>
       <div class="chart" id="monthChart"></div>
-      <details><summary>Als Tabelle</summary>${table(['Monat', 'km', 'Läufe', 'Zeit'], months.map(m => [monthName(m.key), km(m.km), m.runs, m.duration ? clock(m.duration) : '—']).reverse())}</details></section>
+      <details><summary>Als Tabelle</summary>${table(['Monat', 'km', 'Läufe', 'Zeit'], months.map(m => [monthName(m.key), km(m.km), m.runs, m.duration ? clock(m.duration) : '—']).reverse())}</details></section></div>
     <section class="card"><h2>Pace-Trend</h2><p class="muted">Letzte 12 Monate in min/km, weiter oben ist schneller.</p>
       ${trend.length ? `<p class="legend"><span><i class="dot"></i>einzelner Lauf</span><span><i class="line"></i>Schnitt der letzten 28 Tage</span></p>
       <div class="chart" id="paceChart"></div>
       <details><summary>Als Tabelle</summary>${table(['Datum', 'km', 'Pace', '28-Tage-Schnitt'], trend.map(p => [tableDate(p.date), km(p.km), paceClock(p.pace), paceClock(p.avg)]).reverse())}</details>`
       : '<p class="empty">Keine Läufe mit Zeitangabe in diesem Zeitraum.</p>'}</section>
-    <section class="card"><h2>Bestzeiten</h2><p class="muted">Schnellster Lauf, dessen Gesamtdistanz passt (bis 5 % länger). Teilstrecken aus längeren Läufen zählen nicht.</p>
+    <section class="card records"><h2>Bestzeiten</h2><p class="muted">Schnellster Lauf, dessen Gesamtdistanz passt (bis 5 % länger). Teilstrecken aus längeren Läufen zählen nicht.</p>
       ${table(['Distanz', 'Zeit', 'min/km', 'Gelaufen'], bestTimes(runs).map(({ label, run }) => run
-        ? [label, `<strong>${clock(run.duration)}</strong>`, paceClock(run.duration / run.km), ran(run)] : [label, '—', '—', '—']))}
+        ? [label, `<strong>${shortClock(run.duration)}</strong>`, paceClock(run.duration / run.km), ran(run)] : [label, '—', '—', '—']))}
       ${bestPaces(runs).length ? `<h3>Schnellste Pace nach Distanz</h3>
       ${table(['Bereich', 'min/km', 'Gelaufen'], bestPaces(runs).map(({ label, run }) => [label, `<strong>${paceClock(run.duration / run.km)}</strong>`, ran(run)]))}` : ''}
       <h3>Rekorde</h3>
@@ -405,11 +512,13 @@ function paceChart(box, points, from, to) {
   };
 }
 
+const welcome = '<section class="hero welcome"><p class="distance">Zusammen<br><span>läuft’s.</span></p></section>';
+
 function viewAccount() {
   const s = state.store;
   if (!s) { app.innerHTML = '<p class="empty">Lädt …</p>'; return; }
   if (s.mode === 'cloud' && !state.user) {
-    app.innerHTML = `<section class="card narrow"><h1>Anmelden</h1>
+    app.innerHTML = `${welcome}<section class="card narrow"><h1>Anmelden</h1>
       <p class="muted">Laufrudel ist ein geschlossener Kreis. Zugang gibt es nur per Einladung.</p>
       <form id="login" class="form">
         <label>E-Mail<input type="email" name="email" autocomplete="username" required></label>
@@ -421,18 +530,19 @@ function viewAccount() {
     return;
   }
   if (s.mode === 'cloud' && !state.allowed) {
-    app.innerHTML = `<section class="card narrow"><h1>Noch nicht freigeschaltet</h1>
+    app.innerHTML = `${welcome}<section class="card narrow"><h1>Noch nicht freigeschaltet</h1>
       <p>Dein Konto ist angemeldet, aber noch nicht im Rudel. Schick diese Kennung an Christian:</p>
-      <p><code>${esc(state.user.uid)}</code></p><button id="out">Abmelden</button></section>`;
+      <p><code>${esc(state.user.uid)}</code></p><button class="secondary" id="out">Abmelden</button></section>`;
     $('#out').onclick = () => guarded(() => s.logout());
     return;
   }
   const name = state.profiles[state.user.uid]?.name || '';
   app.innerHTML = `<section class="card narrow"><h1>Konto</h1>
+    <div class="person">${avatar(state.user.uid)}<b>${esc(name || 'Noch ohne Namen')}</b></div>
     <p class="muted">${s.mode === 'cloud' ? `Angemeldet als ${esc(state.user.email)}` : 'Probemodus: Deine Daten bleiben nur in diesem Browser. Für das gemeinsame Rudel wird Firebase eingerichtet (siehe README).'}</p>
     <form id="profile" class="form"><label>Anzeigename im Rudel<input name="name" maxlength="40" value="${esc(name)}" required></label><button class="primary">Speichern</button></form>
     ${garminSection()}
-    ${s.mode === 'local' ? '<button id="export">Daten als JSON sichern</button>' : '<button id="out">Abmelden</button>'}
+    ${s.mode === 'local' ? '<button class="secondary" id="export">Daten als JSON sichern</button>' : '<button class="secondary" id="out">Abmelden</button>'}
   </section>`;
   $('#profile').onsubmit = e => { e.preventDefault(); guarded(async () => { const n = new FormData(e.target).get('name').trim(); if (!n) throw Error('Bitte einen Namen angeben.'); await s.setProfile(n); notice('Gespeichert.'); await reload(); }); };
   bindGarmin();
@@ -454,18 +564,18 @@ function garminSection() {
       <p>Garmin erlaubt keine Abrufe direkt von Webseiten. Deshalb läuft ein kleiner Helfer auf deinem Rechner, der nur die Abrufe an Garmin weiterreicht und nichts speichert.</p>
       <ol><li><a href="./tools/garmin-helfer.py" download>garmin-helfer.py</a> herunterladen (einmalig).</li>
       <li>In einem Terminal <code>python garmin-helfer.py</code> starten und das Fenster offen lassen.</li>
-      <li>Hier oder im Feed „Läufe abrufen“ klicken. Fragt der Browser nach Zugriff auf lokale Geräte, bitte erlauben.</li></ol>
+      <li>Hier „Läufe abrufen“ oder in der Übersicht „Garmin abrufen“ klicken. Fragt der Browser nach Zugriff auf lokale Geräte, bitte erlauben.</li></ol>
     </details>
     <form id="garminForm" class="form">
       <label>Schlüssel<input type="password" name="key" autocomplete="off" placeholder="${g?.key ? 'gespeichert – zum Ändern neu eintragen' : 'Personal API Key'}" ${g?.key ? '' : 'required'}></label>
       <label>Gültig bis (wie in Garmin Connect gewählt)<input type="date" name="expires" value="${esc(g?.expires || '')}"></label>
-      <div class="actions"><button class="primary">Speichern</button>${g?.key ? '<button type="button" id="garminForget">Schlüssel entfernen</button>' : ''}</div>
+      <div class="actions"><button class="primary">Speichern</button>${g?.key ? '<button type="button" class="secondary" id="garminForget">Schlüssel entfernen</button>' : ''}</div>
     </form>
     ${g?.key ? `<p class="muted">${d == null ? 'Kein Ablaufdatum hinterlegt.' : d < 0 ? 'Schlüssel abgelaufen.' : `Läuft in ${d} Tag(en) ab.`}${g.lastSync ? ` Zuletzt abgerufen bis ${fmtDate(g.lastSync)}.` : ''}</p>
     <form id="garminFetch" class="form inline">
       <label>Von<input type="date" name="from" value="${range.from}" required></label>
       <label>Bis<input type="date" name="to" value="${range.to}" required></label>
-      <button>Läufe abrufen</button>
+      <button class="secondary">Läufe abrufen</button>
     </form>` : ''}`;
 }
 
@@ -492,8 +602,9 @@ function bindGarmin() {
 
 // ---------- Start ----------
 document.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => { location.hash = b.dataset.nav; });
+$('#addRun').onclick = manualDialog;
 $('#close').onclick = closeModal;
-addEventListener('hashchange', render);
+addEventListener('hashchange', () => { render(); scrollTo(0, 0); });
 
 guarded(async () => {
   render();

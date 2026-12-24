@@ -38,6 +38,16 @@ export function paceClock(sec) {
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 }
 
+// Kurzform für Laufkarten: unter einer Stunde ohne führende Null ("54:34" statt "0:54:34")
+export const shortClock = n => clock(n).replace(/^0:(?=\d\d:)/, '');
+
+// Woche als "21. – 27. Dez. 2026", über Monats- und Jahresgrenzen mit vollem Anfangsdatum
+export function weekRange(start) {
+  const end = add(start, 6), full = { day: 'numeric', month: 'short', year: 'numeric' };
+  const from = start.slice(0, 7) === end.slice(0, 7) ? { day: 'numeric' } : start.slice(0, 4) === end.slice(0, 4) ? { day: 'numeric', month: 'short' } : full;
+  return `${fmtDate(start, from).replace(/^(\d+)$/, '$1.')} – ${fmtDate(end, full)}`;
+}
+
 // ---------- Läufe ----------
 export const SOURCES = ['manuell', 'FIT', 'TCX', 'GPX', 'CSV', 'Garmin'];
 const RUN_KEYS = ['id', 'owner', 'date', 'start', 'km', 'duration', 'hr', 'up', 'source', 'hash', 'note', 'created', 'edited'];
@@ -84,6 +94,32 @@ export function sameActivity(a, b) {
 }
 
 export const byNewest = (a, b) => (b.date + (b.start || '')).localeCompare(a.date + (a.start || ''));
+
+// Überschrift der Laufkarte. Titel werden nicht gespeichert, sondern aus Distanz, Startzeit
+// oder Wochentag abgeleitet. Wurde das Datum korrigiert, sagt die alte Startzeit nichts mehr aus.
+export function runTitle(run) {
+  const matches = dist => run.km >= dist * 0.995 && run.km <= dist * 1.05;
+  if (matches(42.195)) return 'Marathon';
+  if (matches(HM_KM)) return 'Halbmarathon';
+  const start = run.start ? new Date(run.start) : null;
+  if (!start || Number.isNaN(+start) || iso(start) !== run.date) return fmtDate(run.date, { weekday: 'long' }) + 'slauf';
+  const h = start.getHours();
+  return h < 5 || h >= 22 ? 'Nachtlauf' : h < 11 ? 'Morgenlauf' : h < 14 ? 'Mittagslauf' : h < 18 ? 'Nachmittagslauf' : 'Abendlauf';
+}
+
+// Kürzel für das runde Namensschild: "Lena" → "L", "Max Muster" → "MM"
+export const initials = name => {
+  const words = String(name || '').trim().split(/\s+/).filter(Boolean);
+  return ((words.length > 1 ? [words[0], words.at(-1)] : words).map(w => [...w][0]).join('') || '?').toUpperCase();
+};
+
+// Summen einer Woche und zum Vergleich der Schnitt der vier vollen Wochen davor
+export function weekSummary(runs, ref = today()) {
+  const weeks = weeklyVolume(runs, 5, ref), week = weeks.at(-1);
+  const timed = runs.filter(r => r.duration > 0 && monday(r.date) === week.key);
+  const timedKm = timed.reduce((s, r) => s + r.km, 0);
+  return { ...week, pace: timedKm ? week.duration / timedKm : null, avg: round2(weeks.slice(0, 4).reduce((s, w) => s + w.km, 0) / 4) };
+}
 
 // Summe der km pro Kalenderwoche (Montag als Schlüssel)
 export function weeklyKm(runs) {
@@ -211,6 +247,14 @@ export function progress(challenge, runs) {
     else value = new Set(qualifying.map(r => r.date.slice(0, 7))).size;
     return { uid, value, share: Math.min(1, value / challenge.target), done: value >= challenge.target, runs: qualifying.length };
   }).sort((a, b) => b.value - a.value);
+}
+
+// Wo steht der Zeitraum einer Challenge am Stichtag? `days` zählt bis zum Start bzw. bis zum Ende.
+export function challengePhase(challenge, ref = today()) {
+  const until = s => Math.round((dateOf(s) - dateOf(ref)) / 864e5);
+  if (ref < challenge.from) return { phase: 'soon', days: until(challenge.from) };
+  if (ref > challenge.to) return { phase: 'over', days: 0 };
+  return { phase: 'running', days: until(challenge.to) };
 }
 
 // Gesamtzeitraum aller Challenges, damit ihre Läufe vollständig geladen werden
