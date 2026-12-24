@@ -4,14 +4,14 @@ Privates Lauf- und Trainingstool für mich und eingeladene Freunde. Browserbasie
 
 ## Stand (Schritt 1)
 
-- **Lauf-Feed**: alle Läufe des Rudels, neueste zuerst, mit Wochenkilometern.
+- **Übersicht**: deine Woche im Vergleich zum Schnitt der vier Wochen davor, laufende Challenges, Lauf-Feed des Rudels (neueste zuerst, nach Person filterbar) und Wochenkilometer aller Mitglieder.
 - **Läufe erfassen**: Handeingabe sowie Datei-Import für FIT, TCX, GPX (je ein Lauf) und die Aktivitäten-CSV aus Garmin Connect (viele Läufe auf einmal, nur Laufaktivitäten, Dubletten werden erkannt).
 - **Challenges** als generischer Baustein: Kilometer sammeln, Anzahl Läufe (ab x km) oder Monate mit Lauf (ab x km). Jeder kann eigene anlegen, andere steigen per „Mitmachen“ ein. Die **12-HM-Serie 2027** ist per Knopfdruck die erste Challenge.
 - **Probemodus**: Ohne Firebase-Konfiguration läuft alles lokal im Browser, ideal zum Ausprobieren.
 - **Rudel-Modus**: Mit Firebase-Konfiguration Anmeldung per E-Mail/Passwort und Freigabeliste `allowedUsers`.
 
-- **Garmin Personal API**: Unter Konto den eigenen Schlüssel aus [Garmin Connect](https://connect.garmin.com/app/settings/personalApiToken) und sein Ablaufdatum eintragen. Danach holt „Von Garmin abrufen“ im Feed die Läufe seit dem letzten Abruf. Der Schlüssel bleibt nur im Browser des Geräts. Weil Garmin Abrufe direkt von Webseiten blockiert (CORS) und Cloud-Servern keine Token gibt, läuft der Abruf über den kleinen Helfer [`tools/garmin-helfer.py`](tools/garmin-helfer.py) auf dem eigenen Rechner: `python garmin-helfer.py` starten (nur Python 3, keine Pakete). Er lauscht nur auf 127.0.0.1, lässt nur die Laufrudel-Seite zu, reicht nur Token-Tausch und Aktivitätsliste weiter und speichert nichts. 14 Tage vor Ablauf erinnert die App an einen neuen Schlüssel.
-- **Analytik** (eigene Läufe): Kilometer pro Woche und Monat, Pace-Trend mit 28-Tage-Schnitt, Bestzeiten über 5 km, 10 km, Halbmarathon und Marathon, schnellste Pace je Distanzbereich, längster Lauf, stärkste Woche und stärkster Monat. Bestzeiten zählen ganze Läufe mit passender Distanz, weil keine Zwischenzeiten gespeichert werden.
+- **Garmin Personal API**: Unter Konto den eigenen Schlüssel aus [Garmin Connect](https://connect.garmin.com/app/settings/personalApiToken) und sein Ablaufdatum eintragen. Danach holt „Garmin abrufen“ in der Übersicht die Läufe seit dem letzten Abruf. Der Schlüssel bleibt nur im Browser des Geräts. Weil Garmin Abrufe direkt von Webseiten blockiert (CORS) und Cloud-Servern keine Token gibt, läuft der Abruf über den kleinen Helfer [`tools/garmin-helfer.py`](tools/garmin-helfer.py) auf dem eigenen Rechner: `python garmin-helfer.py` starten (nur Python 3, keine Pakete). Er lauscht nur auf 127.0.0.1, lässt nur die Laufrudel-Seite zu, reicht nur Token-Tausch und Aktivitätsliste weiter und speichert nichts. 14 Tage vor Ablauf erinnert die App an einen neuen Schlüssel.
+- **Statistik** (eigene Läufe): Kilometer pro Woche und Monat, Pace-Trend mit 28-Tage-Schnitt, Bestzeiten über 5 km, 10 km, Halbmarathon und Marathon, schnellste Pace je Distanzbereich, längster Lauf, stärkste Woche und stärkster Monat. Bestzeiten zählen ganze Läufe mit passender Distanz, weil keine Zwischenzeiten gespeichert werden.
 
 Noch nicht enthalten: Trainingsplan-Generator, Herzfrequenzzonen, Trainingsbelastung und Rennzeit-Prognosen aus dem Laufplaner, Rennplanung, ICS-Export.
 
@@ -45,5 +45,6 @@ Unter **Settings → Pages → Build and deployment → Source** „GitHub Actio
 | `src/importer.js` | FIT/TCX/GPX/CSV-Import (aus HM_Challenge übernommen und um CSV erweitert) |
 | `src/garmin.js` | Garmin Personal API: Schlüssel lokal, Token, Aktivitäten abrufen |
 | `src/store.js` | Datenhaltung: Probemodus (localStorage) oder Firebase, gleiche Schnittstelle |
-| `src/app.js` | Oberfläche: Feed, Challenges, Analytik, Konto |
+| `src/app.js` | Oberfläche: Übersicht (Woche, Feed, Rudel), Challenges, Statistik, Konto |
+| `style.css`, `assets/` | Gestaltung: Farben als Variablen, Wolfslogo, Titelbild, Schriften Inter und Barlow Condensed (SIL Open Font License) |
 | `firestore.rules` | Zugriffsregeln, siehe [Datenmodell](docs/DATENMODELL.md) |
