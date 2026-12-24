@@ -29,8 +29,13 @@ export function seconds(t) {
 // Pace in min/km als "m:ss"
 export function pace(run) {
   if (!run?.duration || !(run.km > 0)) return '—';
-  const s = Math.round(run.duration / run.km);
-  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + ' /km';
+  return paceClock(run.duration / run.km) + ' /km';
+}
+
+// Sekunden pro km → "m:ss"
+export function paceClock(sec) {
+  const s = Math.round(sec);
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 }
 
 // ---------- Läufe ----------
@@ -85,6 +90,84 @@ export function weeklyKm(runs) {
   const weeks = {};
   for (const r of runs) { const w = monday(r.date); weeks[w] = +((weeks[w] || 0) + r.km).toFixed(3); }
   return weeks;
+}
+
+// ---------- Analytik ----------
+// Portiert aus dem Laufplaner (garmin/analytics.py). Alle Funktionen erwarten die Läufe
+// einer Person; `ref` ist der Stichtag (heute) und in den Tests fest.
+const round2 = n => +n.toFixed(2);
+const shiftMonth = (month, n) => {
+  const i = Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7)) - 1 + n;
+  return `${Math.floor(i / 12)}-${String(i % 12 + 1).padStart(2, '0')}`;
+};
+
+// Summiert Läufe auf eine feste, lückenlose Liste von Zeitabschnitten (auch solche ohne Lauf).
+function volume(runs, keys, keyOf) {
+  const slots = new Map(keys.map(key => [key, { key, km: 0, runs: 0, duration: 0 }]));
+  for (const r of runs) {
+    const slot = slots.get(keyOf(r));
+    if (slot) { slot.km += r.km; slot.runs++; slot.duration += r.duration || 0; }
+  }
+  return [...slots.values()].map(s => ({ ...s, km: round2(s.km) }));
+}
+
+// Die letzten n Kalenderwochen (Montag als Schlüssel) bzw. Monate (JJJJ-MM), älteste zuerst.
+// Der letzte Eintrag ist der laufende, noch unvollständige Abschnitt.
+export function weeklyVolume(runs, n = 12, ref = today()) {
+  const current = monday(ref);
+  return volume(runs, Array.from({ length: n }, (_, i) => add(current, (i - n + 1) * 7)), r => monday(r.date));
+}
+export function monthlyVolume(runs, n = 12, ref = today()) {
+  const current = ref.slice(0, 7);
+  return volume(runs, Array.from({ length: n }, (_, i) => shiftMonth(current, i - n + 1)), r => r.date.slice(0, 7));
+}
+
+// Pace je Lauf (s/km) im Zeitraum, dazu der gleitende Schnitt der letzten `days` Tage.
+// Der Schnitt ist Gesamtzeit durch Gesamtstrecke: Lange Läufe zählen mehr als kurze.
+export function paceTrend(runs, from, to, days = 28) {
+  const timed = runs.filter(r => r.duration > 0 && r.km > 0 && r.date <= to).sort((a, b) => byNewest(b, a));
+  return timed.filter(r => r.date >= from).map(r => {
+    const start = add(r.date, 1 - days);
+    const recent = timed.filter(x => x.date >= start && x.date <= r.date);
+    const sum = k => recent.reduce((s, x) => s + x[k], 0);
+    return { date: r.date, km: r.km, duration: r.duration, pace: r.duration / r.km, avg: sum('duration') / sum('km') };
+  });
+}
+
+export const RACES = [
+  { label: '5 km', km: 5 }, { label: '10 km', km: 10 },
+  { label: 'Halbmarathon', km: HM_KM }, { label: 'Marathon', km: 42.195 }
+];
+const fastest = runs => runs.reduce((best, r) => !best || r.duration / r.km < best.duration / best.km ? r : best, null);
+
+// Bestzeit je Renndistanz. Gespeichert ist nur der ganze Lauf, keine Zwischenzeiten. Deshalb zählen
+// nur Läufe, deren Gesamtdistanz passt: 0,5 % kürzer (Uhrenmessung) bis 5 % länger. Verglichen wird
+// die Pace, damit 10,3 km nicht gegen 10,0 km verlieren, nur weil sie länger sind.
+export function bestTimes(runs) {
+  return RACES.map(race => ({
+    ...race, run: fastest(runs.filter(r => r.duration > 0 && r.km >= race.km * 0.995 && r.km <= race.km * 1.05))
+  }));
+}
+
+const PACE_RANGES = [
+  { label: 'unter 5 km', from: 0, to: 5 }, { label: '5 bis 10 km', from: 5, to: 10 },
+  { label: '10 km bis Halbmarathon', from: 10, to: HM_KM }, { label: 'Halbmarathon bis Marathon', from: HM_KM, to: 42.195 },
+  { label: 'ab Marathon', from: 42.195, to: Infinity }
+];
+// Schnellste Durchschnittspace je Distanzbereich, mit derselben Toleranz nach unten.
+export function bestPaces(runs) {
+  return PACE_RANGES.map(({ label, from, to }) => ({
+    label, run: fastest(runs.filter(r => r.duration > 0 && r.km >= from * 0.995 && r.km < to * 0.995))
+  })).filter(x => x.run);
+}
+
+// Längster Lauf, stärkste Woche und stärkster Monat über alle Läufe
+export function peaks(runs) {
+  const top = keyOf => volume(runs, [...new Set(runs.map(keyOf))], keyOf).reduce((m, s) => !m || s.km > m.km ? s : m, null);
+  return {
+    longest: runs.reduce((m, r) => !m || r.km > m.km ? r : m, null),
+    week: top(r => monday(r.date)), month: top(r => r.date.slice(0, 7))
+  };
 }
 
 // ---------- Challenges ----------
