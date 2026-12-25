@@ -94,7 +94,8 @@ export function editRun(original, input, now = new Date().toISOString()) {
 // wenn man unterwegs noch einmal dort vorbeikommt. Die Sperrzone liegt nicht um den Startpunkt
 // selbst, sondern um die Mitte seines Rasterfelds: Sonst ließe sich aus den Schnittkanten mehrerer
 // Läufe der Kreismittelpunkt und damit die Haustür berechnen.
-const CELL = 400, HIDE = 600;             // m; vom Start bleiben so mindestens 317 m verborgen
+const CELL = 400, HIDE = 600;             // m; vom Start bleiben so immer über 300 m verborgen
+const JOIN = 50;                          // m; Abschnitte mit kleinerem Abstand gehören zusammen (Runde, Pause)
 const MIN_PIECE = 150, MIN_TRACK = 500;   // m; kürzere Reste sagen nichts aus
 export const TRACK_MAX = 1500;            // Zeichen, muss zu firestore.rules passen
 const DEG = 111320;                       // m je Breitengrad
@@ -112,14 +113,16 @@ function distToSegment([px, py], [ax, ay], [bx, by]) {
   return Math.hypot(px - ax - t * dx, py - ay - t * dy);
 }
 
-// Lässt Punkte weg, die weniger als `tolerance` Meter von der Linie abweichen (Douglas-Peucker)
-function simplify(points, tolerance) {
-  const xy = points.map(flat(points[0])), keep = new Set([0, points.length - 1]), stack = [[0, points.length - 1]];
+// Lässt Punkte weg, die weniger als `tolerance` Meter von der Linie abweichen (Douglas-Peucker).
+// `unsafe` meldet Verbindungen, die durch eine Sperrzone abkürzen würden: Dort bleibt der Umweg erhalten.
+function simplify(points, tolerance, toXY, unsafe) {
+  const xy = points.map(toXY), keep = new Set([0, points.length - 1]), stack = [[0, points.length - 1]];
   while (stack.length) {
     const [a, b] = stack.pop();
-    let far = 0, at = -1;
+    if (b - a < 2) continue;
+    let far = 0, at = a + 1;
     for (let i = a + 1; i < b; i++) { const d = distToSegment(xy[i], xy[a], xy[b]); if (d > far) { far = d; at = i; } }
-    if (far > tolerance) { keep.add(at); stack.push([a, at], [at, b]); }
+    if (far > tolerance || unsafe(xy[a], xy[b])) { keep.add(at); stack.push([a, at], [at, b]); }
   }
   return points.filter((_, i) => keep.has(i));
 }
@@ -164,15 +167,22 @@ export function makeTrack(segments) {
   if (all.length < 2) return null;
   const toXY = flat(all[0]);
   const zones = [all[0], all.at(-1)].map(p => toXY(zoneAround(p)));
-  let pieces = [];
+  const unsafe = (a, b) => zones.some(z => distToSegment(z, a, b) < HIDE);
+  const joined = [];
   for (const segment of segments) {
+    if (!segment.length) continue;
+    const last = joined.at(-1), [a, b] = last ? [toXY(last.at(-1)), toXY(segment[0])] : [];
+    if (last && Math.hypot(a[0] - b[0], a[1] - b[1]) <= JOIN) joined[joined.length - 1] = last.concat(segment); else joined.push([...segment]);
+  }
+  let pieces = [];
+  for (const segment of joined) {
     let piece = [], prev = null;
     const close = () => { if (piece.length > 1) pieces.push(piece); piece = []; };
     for (const p of segment) {
       const xy = toXY(p);
-      if (zones.some(z => distToSegment(z, xy, xy) < HIDE)) { close(); prev = null; continue; }
+      if (unsafe(xy, xy)) { close(); prev = null; continue; }
       // Bei Lücken in der Aufzeichnung darf auch die Verbindungslinie nicht durch die Sperrzone führen
-      if (prev && zones.some(z => distToSegment(z, prev, xy) < HIDE)) close();
+      if (prev && unsafe(prev, xy)) close();
       piece.push(p); prev = xy;
     }
     close();
@@ -181,7 +191,7 @@ export function makeTrack(segments) {
   pieces = pieces.filter(p => length(p) >= MIN_PIECE);
   if (pieces.reduce((sum, p) => sum + length(p), 0) < MIN_TRACK) return '';
   for (let tolerance = 12; tolerance < 1000; tolerance *= 1.5) {
-    const text = pieces.map(p => encodePiece(simplify(p, tolerance))).join(' ');
+    const text = pieces.map(p => encodePiece(simplify(p, tolerance, toXY, unsafe))).join(' ');
     if (text.length <= TRACK_MAX) return text;
   }
   return '';

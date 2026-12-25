@@ -35,6 +35,25 @@ test('Auch ein Zwischenstopp zu Hause und Lücken in der Aufzeichnung verraten n
   assert.ok(nearest(gap) > 300);
 });
 
+test('Auch grobes Vereinfachen kürzt nicht durch die Sperrzone ab', () => {
+  // Start genau in der Mitte seines Rasterfelds, dann ein Kreis knapp außerhalb der Zone und danach
+  // so viele Zacken, dass die Toleranz bis über den Kreisradius hinaus steigen muss
+  const step = 400 / 111320, lat = (Math.floor(HOME[0] / step) + 0.5) * step, stepLon = step / Math.cos(lat * Math.PI / 180);
+  const mid = [lat, (Math.floor(HOME[1] / stepLon) + 0.5) * stepLon];
+  const from = (x, y) => [mid[0] + y / 111320, mid[1] + x / (111320 * Math.cos(lat * Math.PI / 180))];
+  const ring = Array.from({ length: 361 }, (_, i) => from(610 * Math.cos(i * Math.PI / 180), 610 * Math.sin(i * Math.PI / 180)));
+  const zigzag = Array.from({ length: 351 }, (_, i) => from(650 + i * 40, i % 2 ? 650 : 0));
+  const track = makeTrack([[mid, ...ring, ...zigzag]]);
+  assert.ok(track.length > 0 && track.length <= TRACK_MAX);
+  assert.ok(nearest(track, mid) > 590, `nur ${nearest(track, mid)} m`);
+});
+
+test('Getrennte Abschnitte werden nicht verbunden, Runden und Pausen schon', () => {
+  const pieces = gap => decodeTrack(makeTrack([path([0, 0], [3000, 0]), path([3000 + gap, 0], [6000, 0], [6000, 3000])])).length;
+  assert.equal(pieces(10), 1);
+  assert.equal(pieces(500), 2);
+});
+
 test('Aus vielen Läufen ergibt sich nicht die Haustür als Kreismitte', () => {
   // Schnittkanten verschiedener Richtungen liegen um dieselbe, vom Haus unabhängige Mitte
   const east = d => { const t = makeTrack([path([d, 0], [4000, 0])]); return Math.min(...decodeTrack(t).flat().map(p => p[1])); };

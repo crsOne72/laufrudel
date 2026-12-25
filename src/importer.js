@@ -40,17 +40,17 @@ export function fromXML(xml) {
     const a = acts[0], laps = nodes(a, 'Lap');
     const sum = k => { const v = laps.map(l => num(direct(l, k))); return v.length && v.every(x => x != null) ? v.reduce((x, y) => x + y) : null; };
     const m = sum('DistanceMeters');
-    // Über alle Runden hinweg, sonst entstünde an jeder Rundengrenze eine Lücke
-    const points = nodes(a, 'Trackpoint').map(p => point(val(p, 'LatitudeDegrees'), val(p, 'LongitudeDegrees'))).filter(Boolean);
-    return { start: val(a, 'Id') || laps[0]?.getAttribute('StartTime'), km: m == null ? null : m / 1000, duration: sum('TotalTimeSeconds'), track: makeTrack([points]), source: 'TCX' };
+    const segments = nodes(a, 'Track').map(t => nodes(t, 'Trackpoint').map(p => point(val(p, 'LatitudeDegrees'), val(p, 'LongitudeDegrees'))).filter(Boolean));
+    return { start: val(a, 'Id') || laps[0]?.getAttribute('StartTime'), km: m == null ? null : m / 1000, duration: sum('TotalTimeSeconds'), track: makeTrack(segments), source: 'TCX' };
   }
   if (root.localName !== 'gpx') throw Error('Dateiformat nicht erkannt.');
   const tracks = nodes(root, 'trk');
   if (tracks.length !== 1) throw Error('Bitte einen einzelnen aufgezeichneten GPX-Track auswählen.');
   let km = 0, secs = 0, start = null, allTimed = true;
-  const points = [];
+  const segments = [];
   for (const seg of nodes(tracks[0], 'trkseg')) {
     let prev = null, t0 = null, end = null;
+    const points = []; segments.push(points);
     for (const p of nodes(seg, 'trkpt')) {
       const xy = point(p.getAttribute('lat'), p.getAttribute('lon'));
       if (!xy) continue;
@@ -61,7 +61,7 @@ export function fromXML(xml) {
     }
     if (t0 != null) secs += (end - t0) / 1000;
   }
-  return { start, km, duration: allTimed && secs > 0 ? secs : null, track: makeTrack([points]), source: 'GPX', estimated: true };
+  return { start, km, duration: allTimed && secs > 0 ? secs : null, track: makeTrack(segments), source: 'GPX', estimated: true };
 }
 
 // ---------- CSV ----------
