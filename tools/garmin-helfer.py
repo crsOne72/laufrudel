@@ -15,6 +15,7 @@ auf 127.0.0.1, ist also von anderen Geräten im Netz nicht erreichbar.
 Start:  python garmin-helfer.py        (Beenden mit Strg+C)
 """
 import re
+import socket
 import sys
 import urllib.error
 import urllib.request
@@ -95,12 +96,22 @@ class Handler(BaseHTTPRequestHandler):
         pass  # keine Schlüssel oder Token ins Protokoll
 
 
+class Server(ThreadingHTTPServer):
+    # Unter Windows dürften sonst zwei Helfer denselben Port öffnen, und der alte antwortet weiter.
+    allow_reuse_address = not hasattr(socket, "SO_EXCLUSIVEADDRUSE")
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def main():
     try:
-        server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+        server = Server(("127.0.0.1", PORT), Handler)
     except OSError:
-        sys.exit("Port %d ist belegt. Läuft der Helfer schon?" % PORT)
-    print("Laufrudel Garmin-Helfer läuft auf http://127.0.0.1:%d" % PORT)
+        sys.exit("Port %d ist belegt. Wahrscheinlich läuft noch ein alter Helfer: dessen Fenster schließen (Strg+C) und diesen neu starten." % PORT)
+    print("Laufrudel Garmin-Helfer, Version %s, läuft auf http://127.0.0.1:%d" % (VERSION, PORT))
     print("Jetzt in der App auf „Von Garmin abrufen“ klicken. Beenden mit Strg+C.")
     try:
         server.serve_forever()

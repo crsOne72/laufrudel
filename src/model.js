@@ -216,6 +216,23 @@ export function sameActivity(a, b) {
   return !!(a.start && b.start && Math.abs(Date.parse(a.start) - Date.parse(b.start)) < 2000 && Math.abs(a.km - b.km) < 0.12);
 }
 
+// Eigene, aus GPS-Quellen stammende Läufe, denen noch die Strecke fehlt ('' heißt: bewusst ohne)
+export const withoutTrack = runs => runs.filter(r => r.source === 'Garmin' && r.track == null);
+
+// Was aus dem Probemodus noch fehlt, wenn im Konto schon Daten liegen
+export function trialRest(trial, { runs, challenges, races, plan }) {
+  const near = (a, b) => a.date === b.date && Math.abs(a.km - b.km) < 0.05;
+  const twin = r => runs.find(x => x.id === r.id || sameActivity(x, r) || ((!x.start || !r.start) && near(x, r)));
+  return {
+    runs: trial.runs.filter(r => !twin(r)),
+    // Läufe, die schon im Konto liegen, aber ohne ihre Strecke (z. B. weil die Regeln sie noch ablehnten)
+    tracks: trial.runs.filter(r => r.track && twin(r) && twin(r).track == null).map(r => ({ run: twin(r), track: r.track })),
+    challenges: trial.challenges.filter(c => !challenges.some(x => x.title === c.title && x.from === c.from)),
+    races: trial.races.filter(r => !races.some(x => x.title === r.title && x.date === r.date)),
+    plan: plan ? null : trial.plan
+  };
+}
+
 export const byNewest = (a, b) => (b.date + (b.start || '')).localeCompare(a.date + (a.start || ''));
 
 // Überschrift der Laufkarte. Titel werden nicht gespeichert, sondern aus Distanz, Startzeit

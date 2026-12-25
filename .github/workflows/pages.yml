@@ -60,3 +60,12 @@ jobs:
         uses: actions/deploy-pages@v4
         with:
           artifact_name: pages-${{ github.run_attempt }}
+      - name: Prüfen, dass GitHub nicht zusätzlich den rohen Branch veröffentlicht
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          type=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type)
+          if [ "$type" != workflow ]; then
+            echo "::error::Pages-Quelle steht auf „Deploy from a branch“. Diese Fassung ohne Firebase überschreibt die richtige. Bitte Settings → Pages → Source auf „GitHub Actions“ stellen und diesen Lauf neu starten."
+            exit 1
+          fi

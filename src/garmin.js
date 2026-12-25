@@ -34,6 +34,15 @@ export function saveSettings(s) {
   localStorage.removeItem(TOKEN());
 }
 
+// Übernimmt den im Probemodus hinterlegten Schlüssel ins angemeldete Konto (nur auf Knopfdruck)
+export function adoptTrialKey() {
+  const trial = localStorage.getItem('laufrudel.garmin.lokal');
+  if (!user || user === 'lokal' || !trial) return;
+  if (!settings()) saveSettings(JSON.parse(trial));
+  localStorage.removeItem('laufrudel.garmin.lokal');
+  localStorage.removeItem('laufrudel.garmin.token.lokal');
+}
+
 // Tage bis zum Ablauf des Schlüssels (null, wenn kein Datum hinterlegt)
 export function daysLeft(s = settings(), now = today()) {
   if (!s?.expires) return null;
@@ -87,6 +96,12 @@ export async function fetchRuns(from, to) {
     if (page.length < 100) break;
   }
   return runs;
+}
+
+// Läuft auf dem Rechner noch ein Helfer, der keine Aufzeichnungen weiterreicht?
+export async function helperOutdated() {
+  const { version } = await connection();
+  return version != null && version < TRACK_HELPER;
 }
 
 // Lädt Strecken einzelner Aktivitäten nach. Gibt eine Funktion (Garmin-Kennung → Strecke) zurück
