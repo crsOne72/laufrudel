@@ -31,8 +31,9 @@ export function typedDuration(text) {
   const d = String(text ?? '').replace(/\D/g, '').slice(0, 6);
   return d.replace(/(\d\d)(\d\d)$/, ':$1:$2').replace(/^:/, '').replace(/^(\d)(\d\d)$/, '$1:$2');
 }
-// Fertige Eingabe in Sekunden. Ein oder zwei Ziffern sind ganze Minuten ("45" → 45:00).
-export const typedSeconds = text => { const t = typedDuration(text); return seconds(/^\d{1,2}$/.test(t) ? t + ':00' : t); };
+// Fertige Eingabe in Sekunden. Selbst gesetzte Doppelpunkte gelten ("100:00" sind 100 Minuten),
+// ein oder zwei Ziffern sind ganze Minuten ("45" → 45:00).
+export const typedSeconds = text => { const t = String(text ?? '').includes(':') ? String(text).trim() : typedDuration(text); return seconds(/^\d{1,2}$/.test(t) ? t + ':00' : t); };
 
 // Pace in min/km als "m:ss"
 export function pace(run) {

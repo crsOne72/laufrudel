@@ -274,6 +274,10 @@ export function dateInText(text, now) {
 // Text ohne Positionen (geteilt statt fotografiert): Zeilen und Zeichen dienen als Ersatz
 const linesOf = text => text.split(/\r?\n/).map((t, i) => ({ text: t, x0: 0, x1: t.length * 10, y0: i * 30, y1: i * 30 + 20 })).filter(l => l.text.trim());
 
+// Eine Uhrzeit steht direkt hinter oder vor dem Datum: „25. Dezember 2026 · 17:08“, aber nicht „heute 3 km in 18:00“
+const AFTER_DATE = new RegExp(`(?:20\\d\\d|\\d{1,2}\\.\\d{1,2}\\.(?:\\d\\d)?|(?<![a-zäöü])(?:heute|gestern|today|yesterday|${MONTHS.join('|')})\\.?)[\\s,·•+|–-]*$`, 'i');
+const BEFORE_DATE = /^\s*[,·•+|–-]\s*(?:[a-z]+\.?,?\s*)?\d{1,2}\./i;
+
 // Alle Zeitangaben einer Zeile als { at, end, secs, kind }; kind 'pace' oder 'clock', wenn eindeutig
 function timesIn(text) {
   const out = [], free = m => !out.some(o => m.index < o.end && m.index + m[0].length > o.at);
@@ -282,10 +286,9 @@ function timesIn(text) {
   for (const m of text.matchAll(/(?<!\d)(\d{1,2})\s*(?:h|std\.?|stunden?|hours?)\s*(?:und\s*)?(\d{1,2})\s*(?:minuten|min\.?|m)?(?![a-z\d])(?:\s*(\d{1,2})\s*(?:sekunden|sek\.?|s)(?![a-z]))?/gi)) push(m, m[1] * 3600 + m[2] * 60 + +(m[3] || 0));
   for (const m of text.matchAll(/(?<!\d)(\d{1,3})\s*(?:minuten|min\.?|m)\s*(?:und\s*)?(\d{1,2})\s*(?:sekunden|sek\.?|s)(?![a-z])/gi)) push(m, m[1] * 60 + +m[2], perKm(m) ? { kind: 'pace' } : {});
   for (const m of text.matchAll(/(?<!\d)(\d{1,2})\s?['’′´]\s?([0-5]\d)(?!\d)/g)) push(m, m[1] * 60 + +m[2], { kind: 'pace' });
-  const dated = dateInText(text, '9999-12-31') != null;
   for (const m of text.matchAll(/(?<![\d:])(\d{1,3}):([0-5]\d)(?::([0-5]\d))?(?![\d:])/g)) {
     const before = text.slice(0, m.index), after = text.slice(m.index + m[0].length), full = m[3] != null;
-    const clock = !full && (/(?:\bum|\bat|\bab|uhr)\s*$/i.test(before) || /^\s*(?:uhr|[ap]\.?m\b)/i.test(after) || /^\s*[-–]\s*\d{1,2}:\d\d/.test(after) || /\d{1,2}:\d\d\s*[-–]\s*$/.test(before) || (dated && +m[1] < 24));
+    const clock = !full && (/(?:\bum|\bat|\bab|uhr)\s*$/i.test(before) || /^\s*(?:uhr|[ap]\.?m\b)/i.test(after) || /^\s*[-–]\s*\d{1,2}:\d\d/.test(after) || /\d{1,2}:\d\d\s*[-–]\s*$/.test(before) || (+m[1] < 24 && (AFTER_DATE.test(before) || BEFORE_DATE.test(after))));
     push(m, full ? m[1] * 3600 + m[2] * 60 + +m[3] : m[1] * 60 + +m[2], { short: !full && +m[1] < 10, ...(perKm(m) ? { kind: 'pace' } : clock ? { kind: 'clock' } : {}) });
   }
   for (const m of text.matchAll(/(?<![\d:.,])(\d{1,3})\s*(?:minuten|minutes|min\.?)(?!\s*\/|[a-z])/gi)) push(m, m[1] * 60);

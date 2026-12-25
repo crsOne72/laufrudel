@@ -228,8 +228,14 @@ function editDialog(r) {
 
 // Setzt die Doppelpunkte beim Tippen, weil die Zifferntastatur am Handy keine hat
 function bindDuration(input) {
-  input.addEventListener('input', () => {
-    if (input.selectionStart === input.value.length) input.value = typedDuration(input.value);
+  let own = false; // wer selbst Doppelpunkte setzt oder einfügt, behält seine Schreibweise
+  input.addEventListener('input', e => {
+    if (!input.value) own = false;
+    else if (!own && (e.data === ':' || (e.inputType === 'insertFromPaste' && input.value.includes(':')))) {
+      own = true;
+      if (e.data === ':') input.value = input.value.replace(/\D/g, '') + ':';
+    }
+    if (!own && input.selectionStart === input.value.length) input.value = typedDuration(input.value);
   });
 }
 

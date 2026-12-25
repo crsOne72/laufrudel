@@ -19,6 +19,10 @@ test('Screenshots: Beschriftung unter, über und neben dem Wert', () => {
 test('Geteilter Text', () => {
   const parse = t => { const r = runFromText(t, { now }); return [r.km, r.duration]; };
   assert.deepEqual(parse('Ich bin heute 5,02 km in 28:11 gelaufen!'), [5.02, 1691]);
+  assert.deepEqual(parse('Ich bin heute 3 km in 18:00 gelaufen!'), [3, 1080]);
+  assert.deepEqual(parse('Gestern: 4 km, Zeit 22:10'), [4, 1330]);
+  assert.deepEqual(parse('25. Dezember 2026 · 17:08\n5 km'), [5, null]);
+  assert.deepEqual(parse('17:08, Fr. 25. Dez.\n5 km'), [5, null]);
   assert.deepEqual(parse('Distanz: 10,5 km\nZeit: 1:02:03\nPace: 5:55 /km'), [10.5, 3723]);
   assert.deepEqual(parse('Lauf um 18:30 Uhr\n6 km, 45 min'), [6, 2700]);
   assert.deepEqual(parse('Dauer 1 Std. 5 Min.\n12 km'), [12, 3900]);
@@ -61,6 +65,8 @@ test('Dauer ohne Doppelpunkt eintippen', () => {
   assert.equal(typedSeconds('45'), 2700);
   assert.equal(typedSeconds('5230'), 3150);
   assert.equal(typedSeconds('1:52:30'), 6750);
+  assert.equal(typedSeconds('100:00'), 6000);
+  assert.equal(typedSeconds('120:30'), 7230);
   assert.equal(typedSeconds(''), null);
   assert.throws(() => typedSeconds('5290'), /Dauer/);
 });
