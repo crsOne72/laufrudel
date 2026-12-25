@@ -162,6 +162,31 @@ th{font-weight:400}th:first-child{text-align:left;padding-left:0}td:last-child,t
 .legend{display:flex;gap:1rem;flex-wrap:wrap;font-size:.85rem;color:var(--muted);margin:0 0 .4rem}.legend span{display:flex;align-items:center;gap:.4rem}
 .legend .dot{width:9px;height:9px;border-radius:50%;background:var(--orange);opacity:.65}.legend .line{width:16px;height:2px;background:var(--ink)}
 
+/* ---------- Trainingsplan ---------- */
+.hero.slim .ghost{background:#0e171eb3}.hero.slim .ghost:hover{background:#0e171e}
+.t-locker{--tone:#00877d}.t-tempo{--tone:var(--button)}.t-intervall{--tone:var(--violet)}.t-lang{--tone:#2166a8}.t-rennen{--tone:var(--night)}
+.daymark{display:grid;place-items:center;flex:none;width:42px;height:42px;border-radius:12px;font-size:.88rem;font-weight:700;color:#fff;background:var(--tone)}
+.nexttraining{display:flex;align-items:center;gap:14px;padding:13px 20px;margin-top:16px;color:inherit;text-decoration:none}.nexttraining:hover{border-color:#ffc4ac}
+.nexttraining small,.nexttraining b{display:block;line-height:1.35}.nexttraining .more{margin-left:auto;color:var(--action);white-space:nowrap}
+.planintro ol{margin:14px 0 0;padding-left:1.3rem;display:grid;gap:12px}.hero+.planintro{margin-top:20px}
+.today{border-left:5px solid var(--tone)}.today h2{font-size:1.5rem}.today p{margin:6px 0 0}
+.phasehint{margin:-10px 0 14px}.weeks{display:grid;gap:12px}
+.week summary{display:flex;align-items:center;gap:14px;padding:16px 20px;cursor:pointer;list-style:none;border-radius:18px}.week summary::-webkit-details-marker{display:none}
+.week summary b,.week summary small{display:block;line-height:1.4}.week summary>.ico{color:var(--muted);transition:transform .16s}.week[open] summary>.ico{transform:rotate(180deg)}
+.wname{min-width:170px}.tags{display:flex;flex-wrap:wrap;gap:6px;flex:1}.wkm{text-align:right;white-space:nowrap}
+.tag{font-style:normal;font-size:.78rem;font-weight:700;padding:3px 10px;border-radius:20px;background:var(--soft);color:#495761}.tag.now{background:#fff2eb;color:var(--action)}.tag.rest{background:#e3f4f2;color:#00665f}
+.sessions{padding:0 20px 8px}.sessions li{border-top:1px solid var(--line)}
+.session{width:100%;justify-content:flex-start;text-align:left;gap:14px;padding:11px 0;font-weight:400;font-size:1rem}
+.sname{flex:1;min-width:0}.sname b,.sname small{display:block;line-height:1.4}.skm{font-weight:700;white-space:nowrap}.skm span{font-weight:400;font-size:.84rem;color:var(--muted)}
+.session.s-missed .daymark{background:var(--soft);color:var(--muted)}.session.s-today small{color:var(--action);font-weight:700}
+.sessioninfo{margin-top:0}
+fieldset{border:0;margin:0;padding:0;min-width:0}legend{font-size:.89rem;font-weight:700;padding:0;margin-bottom:6px}fieldset small{display:block;margin-top:6px}
+.days{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}.form .days label{position:relative;display:block}
+.days input{position:absolute;inset:0;opacity:0;cursor:pointer;min-height:0;height:100%}.days span{display:grid;place-items:center;height:44px;border-radius:9px;background:var(--soft)}
+.days input:checked+span{background:var(--ink);color:#fff}.days input:focus-visible+span{outline:3px solid var(--focus);outline-offset:2px}
+.planpreview{display:grid;gap:3px;background:var(--bg);border-radius:12px;padding:12px 16px;font-size:.9rem}.planpreview.bad,.planpreview .tight{color:var(--bad)}
+.form .warn{margin:0;padding:10px 14px;font-size:.9rem}
+
 /* ---------- Kleinere Bildschirme ---------- */
 @media(max-width:1120px){
   .top{gap:16px}.brand{font-size:1.75rem}.brand img{width:42px}nav{gap:20px}
@@ -170,7 +195,7 @@ th{font-weight:400}th:first-child{text-align:left;padding-left:0}td:last-child,t
 @media(max-width:900px){
   .wrap{width:min(94%,760px)}.top{height:68px}.brand{font-size:1.85rem}#addRun{margin-left:auto}.account>.ico{display:none}
   nav{position:fixed;inset:auto 0 0;z-index:5;margin:0;background:#fff;height:calc(68px + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom);border-top:1px solid var(--line);box-shadow:0 -1px 12px #14213010;gap:0;justify-content:center}
-  nav button{width:33%;max-width:200px;flex-direction:column;gap:4px;font-size:.81rem}nav button .ico{width:23px;height:23px}nav button.active::after{top:0;bottom:auto;width:38px}
+  nav button{width:25%;max-width:200px;flex-direction:column;gap:4px;font-size:.81rem}nav button .ico{width:23px;height:23px}nav button.active::after{top:0;bottom:auto;width:38px}
   body:not(.guest) footer.wrap{padding-bottom:calc(100px + env(safe-area-inset-bottom))}
   #notice{bottom:calc(84px + env(safe-area-inset-bottom))}
   .columns{grid-template:"challenges" auto "feed" auto "roster" auto/minmax(0,1fr);margin-top:22px}
@@ -202,6 +227,7 @@ th{font-weight:400}th:first-child{text-align:left;padding-left:0}td:last-child,t
   .run{padding:17px;margin-bottom:12px}.run h3{margin:12px 0 10px;font-size:1.15rem}
   .metrics{display:grid;grid-template-columns:repeat(3,auto);justify-content:space-between}.metrics>div{padding:0 0 0 14px}.metrics>div:nth-child(3n+1){padding-left:0;border:0}.metrics b{font-size:1.11rem}.metrics b span{font-size:.76rem}
   .card{padding:18px}.tiles{grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}.tile{padding:14px 16px}.tile strong{font-size:1.8rem}
+  .week summary{flex-wrap:wrap;gap:8px 12px;padding:14px 16px}.wname{flex:1;min-width:0}.tags{order:1;flex:1 0 100%}.tags{margin-top:2px}.sessions{padding:0 16px 6px}.nexttraining{padding:12px 16px}.phasehint{margin-top:-6px}
   .space{margin:24px 0 12px}dialog{padding:20px}.form.inline{grid-template-columns:1fr 1fr}.form.inline button{grid-column:1/-1}
   table{font-size:.86rem}th,td{padding:.55rem .25rem}th:first-child,td:last-child{white-space:normal}td span{white-space:nowrap}
 }

@@ -69,5 +69,21 @@ service cloud.firestore {
         && resource.data.participants.toSet().difference(request.resource.data.participants.toSet()).hasOnly([request.auth.uid]);
       allow delete: if member() && resource.data.owner == request.auth.uid;
     }
+
+    // Trainingsplan: einer pro Person, Dokument-ID ist die UID. Nur für einen selbst sichtbar.
+    function validPlan(d) {
+      return d.keys().hasOnly(['goal', 'title', 'level', 'from', 'race', 'days', 'longest', 'sessions', 'created', 'updated'])
+        && d.goal in ['k5', 'k10', 'hm', 'm'] && d.level in ['start', 'mid', 'pro']
+        && optString(d, 'title', 80)
+        && isoDate(d.from) && isoDate(d.race) && d.from < d.race
+        && d.days is list && d.days.size() >= 3 && d.days.size() <= 6
+        && d.longest is number && d.longest > 0 && d.longest <= 100
+        && d.sessions is list && d.sessions.size() <= 200
+        && d.created is string && d.updated is string;
+    }
+    match /plans/{uid} {
+      allow read, delete: if member() && request.auth.uid == uid;
+      allow create, update: if member() && request.auth.uid == uid && validPlan(request.resource.data);
+    }
   }
 }
