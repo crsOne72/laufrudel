@@ -13,6 +13,17 @@ export async function createStore(config) {
 }
 
 // ---------- Probemodus ----------
+// Was in diesem Browser aus dem Probemodus liegt und noch in kein Konto übernommen wurde
+const MOVED_KEY = 'laufrudel.local.uebernommen';
+export function trialData() {
+  if (localStorage.getItem(MOVED_KEY)) return null;
+  const d = JSON.parse(localStorage.getItem(LOCAL_KEY) || 'null');
+  if (!d) return null;
+  const out = { runs: Object.values(d.runs || {}), challenges: Object.values(d.challenges || {}), races: Object.values(d.races || {}), plan: d.plan || null };
+  return out.runs.length || out.challenges.length || out.races.length || out.plan ? out : null;
+}
+export const markTrialMoved = () => localStorage.setItem(MOVED_KEY, stamp());
+
 function localStore() {
   const load = () => JSON.parse(localStorage.getItem(LOCAL_KEY) || 'null') || { profile: { name: 'Ich' }, runs: {}, challenges: {} };
   let data = load();

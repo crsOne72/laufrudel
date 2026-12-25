@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateRawSync } from 'node:zlib';
-import { makeTrack, decodeTrack, trackPaths, cleanRun, editRun, TRACK_MAX } from '../src/model.js';
+import { makeTrack, decodeTrack, trackPaths, cleanRun, editRun, withoutTrack, trialRest, TRACK_MAX } from '../src/model.js';
 import { normalizeFit, unzipActivity } from '../src/importer.js';
 
 const HOME = [51.4818, 7.2162], LON = 111320 * Math.cos(HOME[0] * Math.PI / 180);
@@ -117,4 +117,23 @@ test('ZIP von Garmin auspacken', async () => {
   }
   await assert.rejects(unzipActivity(zip('bild.png', 'x')), /keine lesbare/);
   await assert.rejects(unzipActivity(new ArrayBuffer(5)), /keine lesbare/);
+});
+
+test('Fehlende Strecken: nur Garmin-Läufe ohne Feld, nicht die bewusst leeren', () => {
+  const runs = [{ source: 'Garmin' }, { source: 'Garmin', track: '' }, { source: 'Garmin', track: 'abc' }, { source: 'manuell' }];
+  assert.deepEqual(withoutTrack(runs), [runs[0]]);
+});
+
+test('Umzug aus dem Probemodus überspringt, was schon im Konto liegt', () => {
+  const run = (id, date, km, extra) => ({ id, date, km, ...extra });
+  const trial = {
+    runs: [run('a', '2027-01-01', 10, { hash: 'garmin:1' }), run('b', '2027-01-02', 5), run('c', '2027-01-03', 7), run('d', '2027-01-04', 8, { start: '2027-01-04T07:00:00Z' })],
+    challenges: [{ title: 'X', from: '2027-01-01' }, { title: 'Y', from: '2027-01-01' }],
+    races: [{ title: 'Lauf', date: '2027-05-01' }], plan: { goal: 'hm' }
+  };
+  const account = { runs: [run('z', '2027-01-01', 10.1, { hash: 'garmin:1' }), run('b', '2027-01-09', 5), run('y', '2027-01-04', 8, { start: '2027-01-04T18:00:00Z' })], challenges: [{ title: 'X', from: '2027-01-01' }], races: [], plan: null };
+  const rest = trialRest(trial, account);
+  assert.deepEqual(rest.runs.map(r => r.id), ['c', 'd']);
+  assert.deepEqual([rest.challenges.length, rest.races.length, rest.plan.goal], [1, 1, 'hm']);
+  assert.equal(trialRest(trial, { ...account, plan: { goal: 'm' } }).plan, null);
 });

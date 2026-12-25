@@ -1,5 +1,5 @@
 import config from '../firebase-config.js';
-import { createStore } from './store.js';
+import { createStore, trialData, markTrialMoved } from './store.js';
 import { readFile } from './importer.js';
 import * as garmin from './garmin.js';
 import {
@@ -8,7 +8,7 @@ import {
   weeklyVolume, monthlyVolume, paceTrend, bestTimes, bestPaces, peaks, dateOf,
   shortClock, weekRange, runTitle, initials, weekSummary, challengePhase,
   GOALS, LEVELS, SESSIONS, createPlan, planSummary, planWeeks, nextSession, editSession, suggestStart,
-  RACES, cleanRace, parseDistances, raceLabel, byRaceDay, nextRace, raceCountdown, goalFor, raceResults, raceCalendar, trackPaths
+  RACES, cleanRace, parseDistances, raceLabel, byRaceDay, nextRace, raceCountdown, goalFor, raceResults, raceCalendar, trackPaths, withoutTrack, trialRest
 } from './model.js';
 
 const $ = s => document.querySelector(s);
@@ -153,7 +153,7 @@ function viewFeed() {
   const open = state.challenges.filter(c => challengePhase(c).phase !== 'over').sort(byStart);
   const joined = open.filter(isIn), shown = (joined.length ? joined : open).slice(0, 2);
   const option = (value, label) => `<option value="${esc(value)}"${feed.owner === value ? ' selected' : ''}>${esc(label)}</option>`;
-  app.innerHTML = `${weekHero()}${upNext()}${garminReminder()}
+  app.innerHTML = `${wrongBuild()}${trialHint()}${weekHero()}${upNext()}${garminReminder()}${trackHint()}
     <div class="columns">
       <section class="col-challenges"><div class="sectionhead"><h2>${icon('trophy')}Challenges</h2><a class="more" href="#challenges">Alle ansehen</a></div>
         ${shown.length ? `<div class="chlist">${shown.map(challengeCard).join('')}</div>` : '<p class="panel empty">Gerade läuft keine Challenge.</p>'}</section>
@@ -166,6 +166,8 @@ function viewFeed() {
       <section class="col-roster"><div class="sectionhead"><h2>${icon('people')}Dein Rudel</h2><small>Diese Woche</small></div>${roster()}</section>
     </div>`;
   if ($('#garminSync')) $('#garminSync').onclick = () => guarded(() => syncGarmin());
+  if ($('#trackSync')) $('#trackSync').onclick = () => guarded(() => syncGarmin(missingRange()));
+  bindTrial();
   $('#filter').onchange = e => { Object.assign(feed, { owner: e.target.value, limit: PAGE }); render(); $('#filter').focus(); };
   if ($('#moreRuns')) $('#moreRuns').onclick = () => {
     const first = feed.limit; feed.limit += PAGE * 2; render();
@@ -245,6 +247,23 @@ function garminReminder() {
     Leg in <a href="https://connect.garmin.com/app/settings/personalApiToken" target="_blank" rel="noopener">Garmin Connect</a> einen neuen an und trag ihn unter <a href="#konto">Konto</a> ein.</p>`;
 }
 
+// Eigene Garmin-Läufe im Feed, die noch keine Strecke haben, und der passende Abrufzeitraum
+const missingTracks = () => garmin.settings()?.key && !localStorage.getItem(NO_TRACKS) ? withoutTrack(state.runs.filter(isMine)) : [];
+function missingRange() {
+  const dates = missingTracks().map(r => r.date).sort();
+  return { from: add(dates[0], -1), to: add(dates.at(-1), 1) > today() ? today() : add(dates.at(-1), 1) };
+}
+function trackHint() {
+  const n = missingTracks().length;
+  return n ? `<div class="panel hint"><span><b>${n === 1 ? 'Einem deiner Läufe fehlt' : `${n} deiner Läufe fehlt`} noch die Strecke</b>
+    <small>Sie erscheint danach direkt auf der Laufkarte im Rudel-Feed.</small></span><button class="secondary" id="trackSync">Strecken nachholen</button></div>` : '';
+}
+
+const HELPER_FILE = 'garmin-helfer-2.py'; // mit Version im Namen, damit nicht versehentlich der alte startet
+const helperSteps = `<ol><li>Das Fenster mit dem alten Helfer schließen (Strg+C), falls noch eins offen ist.</li>
+  <li><a href="./tools/garmin-helfer.py" download="${HELPER_FILE}">${HELPER_FILE}</a> herunterladen (einmalig).</li>
+  <li>Im Ordner der Datei ein Terminal öffnen, <code>python ${HELPER_FILE}</code> starten und das Fenster offen lassen.</li></ol>`;
+
 async function syncGarmin(range = garmin.defaultRange()) {
   notice('Frage Garmin ab …');
   const runs = await garmin.fetchRuns(range.from, range.to);
@@ -277,17 +296,22 @@ async function previewImport(runs, skipped, title, onDone = () => {}) {
   const canTrack = r => !!r.track || (r.source === 'Garmin' && r.gps !== false);
   const missing = runs.filter(r => !fresh.includes(r) && canTrack(r))
     .map(r => ({ from: r, run: mine.find(m => sameActivity(m, r)) })).filter(x => x.run && x.run.track == null);
-  const offer = missing.length > 0 || fresh.some(canTrack);
+  // Läufe ohne GPS (Laufband) einmal abhaken, damit sie nicht immer wieder als fehlend gelten
+  const indoor = runs.filter(r => !fresh.includes(r) && r.gps === false).map(r => mine.find(m => sameActivity(m, r))).filter(m => m && m.track == null);
+  const possible = missing.length > 0 || fresh.some(canTrack);
+  const outdated = possible && runs.some(r => r.source === 'Garmin') && await garmin.helperOutdated();
+  const offer = possible && !outdated;
   openModal(title, `
     <p>${runs.length} Lauf/Läufe erkannt${dupes ? `, davon ${dupes} schon vorhanden` : ''}${skipped.length ? `. ${skipped.length} Zeile(n) übersprungen (kein Lauf oder unvollständig)` : ''}.</p>
     ${fresh.length ? `<ul class="preview">${fresh.slice(0, 50).map(r => `<li>${fmtDate(r.date)} · ${km(r.km)} km · ${clock(r.duration)}${r.estimated ? ' (GPS-Schätzung)' : ''}</li>`).join('')}</ul>
     ${fresh.length > 50 ? `<p class="muted">… und ${fresh.length - 50} weitere</p>` : ''}` : `<p>${missing.length ? 'Keine neuen Läufe.' : 'Nichts Neues zu übernehmen.'}</p>`}
+    ${outdated ? `<div class="warn helpersteps"><b>Für die Strecken fehlt der neue Garmin-Helfer</b><p>Auf deinem Rechner läuft noch der alte, der keine Strecken laden kann.</p>${helperSteps}<p>Danach den Abruf noch einmal starten.</p></div>` : ''}
     ${offer ? `<label class="check"><input type="checkbox" id="withTracks"${localStorage.getItem(NO_TRACKS) ? '' : ' checked'}><span><b>${missing.length ? `Strecken übernehmen, auch für ${missing.length} vorhandene${missing.length === 1 ? 'n Lauf' : ' Läufe'}` : 'Strecke übernehmen'}</b>
       <small>Das Rudel sieht sie auf der Laufkarte. Der Bereich um Start und Ziel (rund 300 bis 900 m) wird vorher abgeschnitten.</small></span></label>` : ''}
-    ${fresh.length || missing.length ? `<button class="primary" id="doImport">${fresh.length ? `${fresh.length} übernehmen` : 'Strecken ergänzen'}</button>` : ''}`);
+    ${fresh.length || (missing.length && !outdated) ? `<button class="primary" id="doImport">${fresh.length ? `${fresh.length} übernehmen` : 'Strecken ergänzen'}</button>` : ''}`);
   const btn = $('#doImport');
   if (!fresh.length) onDone();
-  if (btn && !fresh.length) { const box = $('#withTracks'), sync = () => { btn.disabled = !box.checked; }; box.onchange = sync; sync(); }
+  if (btn && !fresh.length && $('#withTracks')) { const box = $('#withTracks'), sync = () => { btn.disabled = !box.checked; }; box.onchange = sync; sync(); }
   if (btn) btn.onclick = () => guarded(async () => {
     btn.disabled = true;
     const box = $('#withTracks'), wanted = !!box?.checked;
@@ -300,8 +324,11 @@ async function previewImport(runs, skipped, title, onDone = () => {}) {
       const track = await tracks.of(from, true);
       if (track != null && await tracks.save(run, track) && track) added++;
     }
+    if (wanted) for (const m of indoor) await tracks.save(m, '');
     closeModal();
-    notice([fresh.length && `${fresh.length} Lauf/Läufe importiert.`, added && `${added} Strecke${added === 1 ? '' : 'n'} ergänzt.`, tracks.problem()].filter(Boolean).join(' ') || 'Keine Strecke gefunden, die sich zeigen lässt.', !!tracks.problem());
+    const problem = tracks.problem();
+    if (problem) openModal('Strecken fehlen noch', `<p>${fresh.length ? `${fresh.length} Lauf/Läufe importiert. ` : ''}${added ? `${added} Strecke${added === 1 ? '' : 'n'} ergänzt. ` : ''}</p><p class="warn">${esc(problem)}</p>`);
+    else notice([fresh.length && `${fresh.length} Lauf/Läufe importiert.`, added && `${added} Strecke${added === 1 ? '' : 'n'} ergänzt.`].filter(Boolean).join(' ') || 'Keine Strecke gefunden, die sich zeigen lässt.');
     await reload();
   });
 }
@@ -311,9 +338,9 @@ const NO_TRACKS = 'laufrudel.ohneStrecken'; // merkt sich in diesem Browser, wen
 // Liefert die Strecken beim Import: aus der Datei oder je Lauf einzeln von Garmin. Klappt das nicht,
 // werden die Läufe trotzdem gespeichert, und problem() erklärt, was für die Strecken fehlt.
 async function trackSource(wanted, total, progress) {
-  let load = null, problem = '', failed = 0, n = 0, blocked = false;
+  let load = null, problem = '', failed = 0, reason = '', n = 0, blocked = false;
   const stop = text => { problem = text; load = null; };
-  const old = 'Für die Strecken bitte den Garmin-Helfer unter Konto neu herunterladen und neu starten.';
+  const old = 'Für die Strecken bitte den Garmin-Helfer unter Konto neu herunterladen, den alten beenden und den neuen starten.';
   return {
     async of(r, possible) {
       if (!wanted || !possible || blocked) return null;
@@ -325,7 +352,7 @@ async function trackSource(wanted, total, progress) {
         if (!load) { stop(old); return null; }
         return await load(r.hash);
       } catch (e) {
-        console.error(e); failed++;
+        console.error(e); failed++; reason = e.message || String(e);
         if (e.status === 429) stop('Garmin bremst gerade. Die übrigen Strecken kannst du später unter Konto nachholen.');
         return null;
       }
@@ -342,7 +369,7 @@ async function trackSource(wanted, total, progress) {
         return false;
       }
     },
-    problem: () => problem || (failed ? `${failed} Strecke${failed === 1 ? '' : 'n'} konnte${failed === 1 ? '' : 'n'} nicht geladen werden.` : '')
+    problem: () => problem || (failed ? `${failed} Strecke${failed === 1 ? '' : 'n'} konnte${failed === 1 ? '' : 'n'} nicht geladen werden. Grund: ${reason}` : '')
   };
 }
 
@@ -902,17 +929,55 @@ function viewAccount() {
     <div class="person">${avatar(state.user.uid)}<b>${esc(name || 'Noch ohne Namen')}</b></div>
     <p class="muted">${s.mode === 'cloud' ? `Angemeldet als ${esc(state.user.email)}` : 'Probemodus: Deine Daten bleiben nur in diesem Browser. Für das gemeinsame Rudel wird Firebase eingerichtet (siehe README).'}</p>
     <form id="profile" class="form"><label>Anzeigename im Rudel<input name="name" maxlength="40" value="${esc(name)}" required></label><button class="primary">Speichern</button></form>
+    ${trialHint()}
     ${garminSection()}
     ${s.mode === 'local' ? '<button class="secondary" id="export">Daten als JSON sichern</button>' : '<button class="secondary" id="out">Abmelden</button>'}
   </section>`;
   $('#profile').onsubmit = e => { e.preventDefault(); guarded(async () => { const n = new FormData(e.target).get('name').trim(); if (!n) throw Error('Bitte einen Namen angeben.'); await s.setProfile(n); notice('Gespeichert.'); await reload(); }); };
-  bindGarmin();
+  bindGarmin(); bindTrial();
   if ($('#out')) $('#out').onclick = () => guarded(() => s.logout());
   if ($('#export')) $('#export').onclick = () => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(s.exportAll(), null, 2)], { type: 'application/json' }));
     a.download = `laufrudel-${today()}.json`; a.click();
   };
+}
+
+// ---------- Probemodus und Umzug ----------
+// Auf GitHub Pages ohne Firebase-Konfiguration ist die falsche Fassung online: Alles bliebe unbemerkt nur in diesem Browser
+const wrongBuild = () => !config && location.hostname.endsWith('.github.io') ? `<p class="warn first"><b>Die App läuft gerade nur im Probemodus.</b> Deine Läufe bleiben in diesem Browser, das Rudel sieht sie nicht.
+  Abhilfe: in GitHub unter <a href="https://github.com/crsOne72/laufrudel/settings/pages" target="_blank" rel="noopener">Settings → Pages</a> bei „Source“ <b>GitHub Actions</b> wählen und die App neu veröffentlichen.</p>` : '';
+
+function trialHint() {
+  const t = state.store?.mode === 'cloud' ? trialData() : null;
+  if (!t) return '';
+  const parts = [t.runs.length && `${t.runs.length} ${t.runs.length === 1 ? 'Lauf' : 'Läufe'}`, t.plan && 'Trainingsplan', t.races.length && `${t.races.length} Rennen`, t.challenges.length && `${t.challenges.length} ${t.challenges.length === 1 ? 'Challenge' : 'Challenges'}`].filter(Boolean);
+  return `<div class="panel hint first"><span><b>In diesem Browser liegen noch Daten aus dem Probemodus</b><small>${parts.join(', ')}. Übernimm sie nur, wenn es deine sind: Läufe, Rennen und Challenges sieht dann das Rudel.</small></span><button class="primary" id="trialMove">In mein Konto übernehmen</button></div>`;
+}
+function bindTrial() {
+  const btn = $('#trialMove');
+  if (btn) btn.onclick = () => guarded(async () => { btn.disabled = true; try { await moveTrial(); } finally { btn.disabled = false; } });
+}
+// Doppelt klicken oder nach einem Abbruch wiederholen ist ungefährlich: Vorhandenes wird übersprungen
+async function moveTrial() {
+  const s = state.store, me = state.user.uid, blocked = [];
+  const rest = trialRest(trialData(), { runs: await s.runsOf(me), challenges: state.challenges, races: state.races, plan: state.plan });
+  const attempt = async (label, fn) => { try { await fn(); } catch (e) { if (e.code !== 'permission-denied') throw e; blocked.push(label); } };
+  const tracks = await trackSource(false, 0, () => {});
+  for (const r of rest.runs) await tracks.save(r, r.track);
+  if (rest.challenges.length) await attempt('Challenges', async () => { for (const c of rest.challenges) await s.saveChallenge(cleanChallenge({ ...c, id: undefined, owner: me, participants: c.participants.length ? [me] : [] })); });
+  if (rest.races.length) await attempt('Rennen', async () => {
+    for (const r of rest.races) {
+      const id = await s.saveRace(cleanRace({ ...r, id: undefined, entries: {} })), dist = r.entries?.lokal;
+      if (dist != null) await s.setRaceEntry(id, dist);
+    }
+  });
+  if (rest.plan) await attempt('Trainingsplan', () => s.savePlan(rest.plan));
+  garmin.adoptTrialKey();
+  if (!blocked.length) markTrialMoved();
+  await reload();
+  if (blocked.length) openModal('Noch nicht alles übernommen', `<p class="warn">${blocked.join(' und ')} noch nicht freigeschaltet: Bitte die aktuellen <a href="https://github.com/crsOne72/laufrudel/blob/main/firestore.rules" target="_blank" rel="noopener">Firestore-Regeln</a> veröffentlichen und noch einmal übernehmen.</p>`);
+  else notice('Alles in dein Konto übernommen.');
 }
 
 // ---------- Garmin im Konto ----------
@@ -923,9 +988,8 @@ function garminSection() {
     Er wird nur in diesem Browser gespeichert, nicht im Rudel.</p>
     <details class="helper" ${g?.lastSync ? '' : 'open'}><summary>Garmin-Helfer starten (einmal pro Sitzung)</summary>
       <p>Garmin erlaubt keine Abrufe direkt von Webseiten. Deshalb läuft ein kleiner Helfer auf deinem Rechner, der nur die Abrufe an Garmin weiterreicht und nichts speichert. Fehlen die Strecken auf deinen Laufkarten, lade ihn einmal neu herunter.</p>
-      <ol><li><a href="./tools/garmin-helfer.py" download>garmin-helfer.py</a> herunterladen (einmalig).</li>
-      <li>In einem Terminal <code>python garmin-helfer.py</code> starten und das Fenster offen lassen.</li>
-      <li>Hier „Läufe abrufen“ oder in der Übersicht „Garmin abrufen“ klicken. Fragt der Browser nach Zugriff auf lokale Geräte, bitte erlauben.</li></ol>
+      ${helperSteps}
+      <p>Dann hier „Läufe abrufen“ oder in der Übersicht „Garmin abrufen“ klicken. Fragt der Browser nach Zugriff auf lokale Geräte, bitte erlauben.</p>
     </details>
     <form id="garminForm" class="form">
       <label>Schlüssel<input type="password" name="key" autocomplete="off" placeholder="${g?.key ? 'gespeichert – zum Ändern neu eintragen' : 'Personal API Key'}" ${g?.key ? '' : 'required'}></label>
