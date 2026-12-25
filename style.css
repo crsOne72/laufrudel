@@ -95,6 +95,15 @@ footer.wrap{color:var(--muted);font-size:.83rem;text-align:center;padding:36px 0
 .metrics>div:first-child{padding-left:0;border:0}
 .metrics b{font-size:1.28rem;letter-spacing:-.04em;white-space:nowrap;line-height:1.18}.metrics b span{font-size:.82rem;letter-spacing:-.02em;font-weight:400;color:#495761}
 .run .note{margin:14px 0 0;padding-top:12px;border-top:1px solid var(--line);color:#495761;font-size:.94rem;overflow-wrap:anywhere}
+.track{display:block;width:100%;border-radius:12px;background:radial-gradient(#d3dbdf 1px,transparent 1.2px) 0 0/14px 14px var(--soft)}
+.track path{fill:none;stroke:var(--orange);stroke-width:3;stroke-linejoin:round;stroke-linecap:round}.track .halo{stroke:#fff;stroke-width:7}
+.trackrow{display:flex;align-items:center;justify-content:space-between;gap:12px}.trackrow .link{white-space:nowrap}
+.check{display:flex;gap:12px;align-items:flex-start;margin:0 0 16px;cursor:pointer}.check input{width:20px;height:20px;min-height:0;flex:none;margin:2px 0 0;accent-color:var(--button)}.check b,.check small{display:block}
+@media(min-width:701px){
+  .run.mapped{display:grid;grid-template-columns:minmax(0,1fr) 250px;column-gap:24px;align-content:start}
+  .mapped>*{grid-column:1}.mapped>.track{grid-area:1/2/4/3;align-self:start}.mapped>.note{grid-column:1/-1}
+  .mapped .metrics{display:grid;grid-template-columns:repeat(3,auto);justify-content:start}.mapped .metrics>div:nth-child(3n+1){padding-left:0;border:0}
+}
 .roster{padding:4px 20px}.roster>li{min-height:62px;font-size:.9rem}.roster>li>b{white-space:nowrap}.roster>li+li{border-top:1px solid var(--line)}
 .roster .avatar,.progress .avatar{width:34px;height:34px;font-size:.85rem}.roster .person b{font-size:.91rem}
 
@@ -237,7 +246,7 @@ fieldset{border:0;margin:0;padding:0;min-width:0}legend{font-size:.89rem;font-we
   .hero.welcome{min-height:250px;padding-bottom:70px}
   .sectionhead{margin-bottom:10px}.sectionhead h2{gap:7px}.sectionhead h2 .ico{width:22px;height:22px}
   .filter select{font-size:.82rem;padding:9px 28px 9px 32px;max-width:146px}.filter .ico{left:10px}.sync{width:41px;padding:0}.sync span{display:none}
-  .run{padding:17px;margin-bottom:12px}.run h3{margin:12px 0 10px;font-size:1.15rem}
+  .run{padding:17px;margin-bottom:12px}.run h3{margin:12px 0 10px;font-size:1.15rem}.run .track{margin-top:14px}
   .metrics{display:grid;grid-template-columns:repeat(3,auto);justify-content:space-between}.metrics>div{padding:0 0 0 14px}.metrics>div:nth-child(3n+1){padding-left:0;border:0}.metrics b{font-size:1.11rem}.metrics b span{font-size:.76rem}
   .card{padding:18px}.tiles{grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}.tile{padding:14px 16px}.tile strong{font-size:1.8rem}
   .week summary{flex-wrap:wrap;gap:8px 12px;padding:14px 16px}.wname{flex:1;min-width:0}.tags{order:1;flex:1 0 100%}.tags{margin-top:2px}.sessions{padding:0 16px 6px}.nexttraining{padding:12px 16px}.phasehint{margin-top:-6px}

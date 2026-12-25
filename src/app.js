@@ -8,7 +8,7 @@ import {
   weeklyVolume, monthlyVolume, paceTrend, bestTimes, bestPaces, peaks, dateOf,
   shortClock, weekRange, runTitle, initials, weekSummary, challengePhase,
   GOALS, LEVELS, SESSIONS, createPlan, planSummary, planWeeks, nextSession, editSession, suggestStart,
-  RACES, cleanRace, parseDistances, raceLabel, byRaceDay, nextRace, raceCountdown, goalFor, raceResults, raceCalendar
+  RACES, cleanRace, parseDistances, raceLabel, byRaceDay, nextRace, raceCountdown, goalFor, raceResults, raceCalendar, trackPaths
 } from './model.js';
 
 const $ = s => document.querySelector(s);
@@ -105,14 +105,24 @@ function dayName(date) {
   return fmtDate(date, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 }
 
+// Gekürzte Strecke ohne Kartenhintergrund: Ein Kartendienst würde sonst erfahren, wo gelaufen wurde
+function trackMap(r) {
+  const paths = trackPaths(r.track, 250, 150, 16);
+  if (!paths.length) return '';
+  const d = paths.join('');
+  return `<svg class="track" viewBox="0 0 250 150" role="img" aria-label="Gelaufene Strecke, Start und Ziel ausgeblendet"><title>Start und Ziel sind ausgeblendet</title><path class="halo" d="${d}"/><path d="${d}"/></svg>`;
+}
+
 function runCard(r) {
+  const map = trackMap(r);
   const metric = (label, value, unit = '') => `<div><small>${label}</small><b>${value}${unit ? ` <span>${unit}</span>` : ''}</b></div>`;
-  return `<li class="run panel">
+  return `<li class="run panel${map ? ' mapped' : ''}">
     <div class="between"><div class="person">${avatar(r.owner)}<div><b>${esc(nameOf(r.owner))}${you(r.owner)}</b>
       <span class="small">${dayName(r.date)} · ${esc(r.source)}${r.edited ? ' · <span title="nachträglich korrigiert">bearbeitet</span>' : ''}</span></div></div>
       ${isMine(r) ? `<button class="iconbtn" data-edit-run="${esc(r.id)}" aria-label="Lauf bearbeiten oder löschen" title="Bearbeiten oder löschen">${icon('edit')}</button>` : ''}</div>
     <h3>${runTitle(r)}</h3>
     <div class="metrics">${metric('Distanz', km(r.km), 'km')}${metric('Pace', r.duration ? paceClock(r.duration / r.km) : '—', r.duration ? '/km' : '')}${metric('Zeit', shortClock(r.duration))}${r.hr ? metric('Ø Puls', r.hr, 'bpm') : ''}${r.up ? metric('Anstieg', r.up, 'm') : ''}</div>
+    ${map}
     ${r.note ? `<p class="note">${esc(r.note)}</p>` : ''}
   </li>`;
 }
@@ -183,8 +193,13 @@ function editDialog(r) {
     <label>Ø Puls<input name="hr" inputmode="numeric" value="${esc(r.hr ?? '')}" placeholder="optional"></label>
     <label>Höhenmeter<input name="up" inputmode="numeric" value="${esc(r.up ?? '')}" placeholder="optional"></label>
     <label>Notiz<input name="note" maxlength="500" value="${esc(r.note ?? '')}" placeholder="optional"></label>
+    ${r.track ? '<div class="trackrow"><span class="small">Das Rudel sieht die Strecke ohne Start und Ziel.</span><button type="button" class="link" id="trackRemove">Strecke entfernen</button></div>' : ''}
     <div class="actions"><button class="primary">Speichern</button><button type="button" class="danger" id="editDelete">Lauf löschen</button></div></form>`);
   $('#editDelete').onclick = () => guarded(() => deleteRun(r));
+  if ($('#trackRemove')) $('#trackRemove').onclick = () => guarded(async () => {
+    if (!confirm('Strecke von diesem Lauf entfernen? Der Lauf selbst bleibt erhalten.')) return;
+    await state.store.saveRun(cleanRun({ ...r, track: '' })); closeModal(); notice('Strecke entfernt.'); await reload();
+  });
   $('#editForm').onsubmit = e => {
     e.preventDefault();
     guarded(async () => {
@@ -258,19 +273,77 @@ async function previewImport(runs, skipped, title, onDone = () => {}) {
   const mine = [...between, ...byHash, ...state.runs].filter(isMine);
   const fresh = runs.filter(r => !mine.some(m => sameActivity(m, r) || (!r.start && m.date === r.date && Math.abs(m.km - r.km) < 0.05)));
   const dupes = runs.length - fresh.length;
+  // Vorhandene Läufe ohne Strecke, für die diese Quelle eine liefern kann
+  const canTrack = r => !!r.track || (r.source === 'Garmin' && r.gps !== false);
+  const missing = runs.filter(r => !fresh.includes(r) && canTrack(r))
+    .map(r => ({ from: r, run: mine.find(m => sameActivity(m, r)) })).filter(x => x.run && x.run.track == null);
+  const offer = missing.length > 0 || fresh.some(canTrack);
   openModal(title, `
     <p>${runs.length} Lauf/Läufe erkannt${dupes ? `, davon ${dupes} schon vorhanden` : ''}${skipped.length ? `. ${skipped.length} Zeile(n) übersprungen (kein Lauf oder unvollständig)` : ''}.</p>
     ${fresh.length ? `<ul class="preview">${fresh.slice(0, 50).map(r => `<li>${fmtDate(r.date)} · ${km(r.km)} km · ${clock(r.duration)}${r.estimated ? ' (GPS-Schätzung)' : ''}</li>`).join('')}</ul>
-    ${fresh.length > 50 ? `<p class="muted">… und ${fresh.length - 50} weitere</p>` : ''}
-    <button class="primary" id="doImport">${fresh.length} übernehmen</button>` : '<p>Nichts Neues zu übernehmen.</p>'}`);
+    ${fresh.length > 50 ? `<p class="muted">… und ${fresh.length - 50} weitere</p>` : ''}` : `<p>${missing.length ? 'Keine neuen Läufe.' : 'Nichts Neues zu übernehmen.'}</p>`}
+    ${offer ? `<label class="check"><input type="checkbox" id="withTracks"${localStorage.getItem(NO_TRACKS) ? '' : ' checked'}><span><b>${missing.length ? `Strecken übernehmen, auch für ${missing.length} vorhandene${missing.length === 1 ? 'n Lauf' : ' Läufe'}` : 'Strecke übernehmen'}</b>
+      <small>Das Rudel sieht sie auf der Laufkarte. Der Bereich um Start und Ziel (rund 300 bis 900 m) wird vorher abgeschnitten.</small></span></label>` : ''}
+    ${fresh.length || missing.length ? `<button class="primary" id="doImport">${fresh.length ? `${fresh.length} übernehmen` : 'Strecken ergänzen'}</button>` : ''}`);
   const btn = $('#doImport');
-  if (!btn) onDone();
+  if (!fresh.length) onDone();
+  if (btn && !fresh.length) { const box = $('#withTracks'), sync = () => { btn.disabled = !box.checked; }; box.onchange = sync; sync(); }
   if (btn) btn.onclick = () => guarded(async () => {
     btn.disabled = true;
-    for (const r of fresh) await state.store.saveRun(cleanRun(r));
-    onDone();
-    closeModal(); notice(`${fresh.length} Lauf/Läufe importiert.`); await reload();
+    const box = $('#withTracks'), wanted = !!box?.checked;
+    if (box) { box.disabled = true; wanted ? localStorage.removeItem(NO_TRACKS) : localStorage.setItem(NO_TRACKS, '1'); }
+    const tracks = await trackSource(wanted, [...fresh, ...missing.map(x => x.from)].filter(canTrack).length, text => { btn.textContent = text; });
+    for (const r of fresh) await tracks.save(r, await tracks.of(r, canTrack(r)));
+    if (fresh.length) onDone();
+    let added = 0;
+    if (wanted) for (const { from, run } of missing) {
+      const track = await tracks.of(from, true);
+      if (track != null && await tracks.save(run, track) && track) added++;
+    }
+    closeModal();
+    notice([fresh.length && `${fresh.length} Lauf/Läufe importiert.`, added && `${added} Strecke${added === 1 ? '' : 'n'} ergänzt.`, tracks.problem()].filter(Boolean).join(' ') || 'Keine Strecke gefunden, die sich zeigen lässt.', !!tracks.problem());
+    await reload();
   });
+}
+
+const NO_TRACKS = 'laufrudel.ohneStrecken'; // merkt sich in diesem Browser, wenn jemand keine Strecken teilen will
+
+// Liefert die Strecken beim Import: aus der Datei oder je Lauf einzeln von Garmin. Klappt das nicht,
+// werden die Läufe trotzdem gespeichert, und problem() erklärt, was für die Strecken fehlt.
+async function trackSource(wanted, total, progress) {
+  let load = null, problem = '', failed = 0, n = 0, blocked = false;
+  const stop = text => { problem = text; load = null; };
+  const old = 'Für die Strecken bitte den Garmin-Helfer unter Konto neu herunterladen und neu starten.';
+  return {
+    async of(r, possible) {
+      if (!wanted || !possible || blocked) return null;
+      if (r.track != null) return r.track;
+      if (problem) return null;
+      progress(`Hole Strecke ${++n} von ${total} …`);
+      try {
+        load ??= await garmin.trackLoader();
+        if (!load) { stop(old); return null; }
+        return await load(r.hash);
+      } catch (e) {
+        console.error(e); failed++;
+        if (e.status === 429) stop('Garmin bremst gerade. Die übrigen Strecken kannst du später unter Konto nachholen.');
+        return null;
+      }
+    },
+    // true, wenn der Lauf mit Strecke gespeichert wurde
+    async save(r, track) {
+      const run = cleanRun({ ...r, track });
+      if (run.track == null) { await state.store.saveRun(run); return false; }
+      try { await state.store.saveRun(run); return true; } catch (e) {
+        if (e.code !== 'permission-denied') throw e;
+        // Regeln in Firebase kennen das Feld noch nicht
+        await state.store.saveRun({ ...run, track: undefined });
+        blocked = true; problem = 'Strecken sind noch nicht freigeschaltet: Bitte die aktuellen Firestore-Regeln veröffentlichen.';
+        return false;
+      }
+    },
+    problem: () => problem || (failed ? `${failed} Strecke${failed === 1 ? '' : 'n'} konnte${failed === 1 ? '' : 'n'} nicht geladen werden.` : '')
+  };
 }
 
 const byStart = (a, b) => a.from.localeCompare(b.from) || a.title.localeCompare(b.title, 'de');
@@ -849,7 +922,7 @@ function garminSection() {
     <p class="muted">Leg in <a href="https://connect.garmin.com/app/settings/personalApiToken" target="_blank" rel="noopener">Garmin Connect → Personal API Key</a> einen Schlüssel an und trag ihn hier ein.
     Er wird nur in diesem Browser gespeichert, nicht im Rudel.</p>
     <details class="helper" ${g?.lastSync ? '' : 'open'}><summary>Garmin-Helfer starten (einmal pro Sitzung)</summary>
-      <p>Garmin erlaubt keine Abrufe direkt von Webseiten. Deshalb läuft ein kleiner Helfer auf deinem Rechner, der nur die Abrufe an Garmin weiterreicht und nichts speichert.</p>
+      <p>Garmin erlaubt keine Abrufe direkt von Webseiten. Deshalb läuft ein kleiner Helfer auf deinem Rechner, der nur die Abrufe an Garmin weiterreicht und nichts speichert. Fehlen die Strecken auf deinen Laufkarten, lade ihn einmal neu herunter.</p>
       <ol><li><a href="./tools/garmin-helfer.py" download>garmin-helfer.py</a> herunterladen (einmalig).</li>
       <li>In einem Terminal <code>python garmin-helfer.py</code> starten und das Fenster offen lassen.</li>
       <li>Hier „Läufe abrufen“ oder in der Übersicht „Garmin abrufen“ klicken. Fragt der Browser nach Zugriff auf lokale Geräte, bitte erlauben.</li></ol>

@@ -3,19 +3,21 @@
 // kleinen Helfer tools/garmin-helfer.py auf 127.0.0.1, wenn er läuft.
 // Der Schlüssel bleibt in localStorage dieses Geräts und wird nie in Firebase gespeichert.
 // Doku: https://developer.garmin.com/gc-developer-program/personal/personal-api/
-import { runFromGarmin } from './importer.js';
+import { runFromGarmin, trackFromZip } from './importer.js';
 import { add, today } from './model.js';
 
 const DIRECT = 'https://personal.connectapi.garmin.com';
 export const HELPER = 'http://127.0.0.1:8765';
+const TRACK_HELPER = 2; // ab dieser Version reicht der Helfer auch Aufzeichnungen weiter
 
 // Läuft der Helfer? Sonst direkt versuchen (falls Garmin CORS einmal erlaubt).
-async function base() {
+async function connection() {
   try {
     const res = await fetch(HELPER + '/status', { signal: AbortSignal.timeout(1500) });
-    if (res.ok && (await res.json()).helfer === 'laufrudel') return HELPER;
+    const status = res.ok ? await res.json() : {};
+    if (status.helfer === 'laufrudel') return { BASE: HELPER, version: +status.version || 1 };
   } catch { /* Helfer läuft nicht */ }
-  return DIRECT;
+  return { BASE: DIRECT, version: null };
 }
 // Schlüssel, Token und Abrufstand gehören zum angemeldeten Konto. Meldet sich im selben
 // Browser jemand anderes an, sieht er weder Schlüssel noch Token des Vorgängers.
@@ -51,8 +53,8 @@ async function call(url, options) {
       : 'Garmin lässt Abrufe direkt aus dem Browser nicht zu. Bitte den Garmin-Helfer auf deinem Rechner starten (Anleitung unter Konto) oder den Datei-Import nutzen.');
   }
   if (res.status === 401 || res.status === 403) throw Error('Garmin lehnt den Schlüssel ab. Ist er abgelaufen oder gelöscht? Bitte in Garmin Connect einen neuen anlegen.');
-  if (res.status === 429) throw Error('Garmin bremst gerade zu viele Abrufe. Bitte später noch einmal versuchen.');
-  if (!res.ok) throw Error(`Garmin antwortet mit Fehler ${res.status}.`);
+  if (res.status === 429) throw Object.assign(Error('Garmin bremst gerade zu viele Abrufe. Bitte später noch einmal versuchen.'), { status: 429 });
+  if (!res.ok) throw Object.assign(Error(`Garmin antwortet mit Fehler ${res.status}.`), { status: res.status });
   return res;
 }
 
@@ -71,7 +73,7 @@ async function token(BASE, key) {
 export async function fetchRuns(from, to) {
   const s = settings();
   if (!s?.key) throw Error('Bitte zuerst unter Konto deinen Garmin-Schlüssel hinterlegen.');
-  const BASE = await base();
+  const { BASE } = await connection();
   const t = await token(BASE, s.key);
   const runs = [];
   for (let start = 0; start < 5000; start += 100) {
@@ -85,6 +87,18 @@ export async function fetchRuns(from, to) {
     if (page.length < 100) break;
   }
   return runs;
+}
+
+// Lädt Strecken einzelner Aktivitäten nach. Gibt eine Funktion (Garmin-Kennung → Strecke) zurück
+// oder null, wenn auf dem Rechner noch ein alter Helfer läuft.
+export async function trackLoader() {
+  const { BASE, version } = await connection();
+  if (version != null && version < TRACK_HELPER) return null;
+  const t = await token(BASE, settings().key);
+  return async hash => {
+    const res = await call(`${BASE}/download-service/files/activity/${hash.replace('garmin:', '')}`, { headers: { Authorization: 'Bearer ' + t } });
+    return trackFromZip(await res.arrayBuffer());
+  };
 }
 
 // Erst aufrufen, wenn die abgerufenen Läufe gespeichert (oder schon vorhanden) sind.

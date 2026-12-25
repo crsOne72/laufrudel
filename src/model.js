@@ -50,7 +50,7 @@ export function weekRange(start) {
 
 // ---------- Läufe ----------
 export const SOURCES = ['manuell', 'FIT', 'TCX', 'GPX', 'CSV', 'Garmin'];
-const RUN_KEYS = ['id', 'owner', 'date', 'start', 'km', 'duration', 'hr', 'up', 'source', 'hash', 'note', 'created', 'edited'];
+const RUN_KEYS = ['id', 'owner', 'date', 'start', 'km', 'duration', 'hr', 'up', 'source', 'hash', 'note', 'created', 'edited', 'track'];
 
 // Prüft und bereinigt einen Lauf, bevor er gespeichert wird.
 export function cleanRun(input) {
@@ -69,6 +69,9 @@ export function cleanRun(input) {
   if (r.note != null) r.note = String(r.note).slice(0, 500);
   if (r.start != null && Number.isNaN(Date.parse(r.start))) delete r.start;
   if (r.edited != null && Number.isNaN(Date.parse(r.edited))) delete r.edited;
+  // Leerer Text heißt „bewusst ohne Strecke“ und bleibt erhalten, damit sie nicht wieder angeboten wird
+  if (input.track === '') r.track = '';
+  else if (r.track != null && !validTrack(r.track)) delete r.track;
   return r;
 }
 
@@ -84,6 +87,126 @@ export function editRun(original, input, now = new Date().toISOString()) {
   const before = cleanRun(original), after = cleanRun({ ...merged, edited: undefined });
   if (EDITABLE.every(k => before[k] === after[k])) return null;
   return { ...after, edited: now };
+}
+
+// ---------- Strecke ----------
+// Gespeichert wird nur die gekürzte Strecke. Alles rund um Start und Ziel fällt vorher weg, auch
+// wenn man unterwegs noch einmal dort vorbeikommt. Die Sperrzone liegt nicht um den Startpunkt
+// selbst, sondern um die Mitte seines Rasterfelds: Sonst ließe sich aus den Schnittkanten mehrerer
+// Läufe der Kreismittelpunkt und damit die Haustür berechnen.
+const CELL = 400, HIDE = 600;             // m; vom Start bleiben so immer über 300 m verborgen
+const JOIN = 50;                          // m; Abschnitte mit kleinerem Abstand gehören zusammen (Runde, Pause)
+const MIN_PIECE = 150, MIN_TRACK = 500;   // m; kürzere Reste sagen nichts aus
+export const TRACK_MAX = 1500;            // Zeichen, muss zu firestore.rules passen
+const DEG = 111320;                       // m je Breitengrad
+
+function zoneAround([lat, lon]) {
+  const step = CELL / DEG, y = (Math.floor(lat / step) + 0.5) * step;
+  const stepLon = step / Math.cos(y * Math.PI / 180);
+  return [y, (Math.floor(lon / stepLon) + 0.5) * stepLon];
+}
+// Ebene Koordinaten in Metern um einen Bezugspunkt, für Laufstrecken genau genug
+const flat = ([lat0, lon0]) => ([lat, lon]) => [(lon - lon0) * DEG * Math.cos(lat0 * Math.PI / 180), (lat - lat0) * DEG];
+function distToSegment([px, py], [ax, ay], [bx, by]) {
+  const dx = bx - ax, dy = by - ay, len = dx * dx + dy * dy;
+  const t = len ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len)) : 0;
+  return Math.hypot(px - ax - t * dx, py - ay - t * dy);
+}
+
+// Lässt Punkte weg, die weniger als `tolerance` Meter von der Linie abweichen (Douglas-Peucker).
+// `unsafe` meldet Verbindungen, die durch eine Sperrzone abkürzen würden: Dort bleibt der Umweg erhalten.
+function simplify(points, tolerance, toXY, unsafe) {
+  const xy = points.map(toXY), keep = new Set([0, points.length - 1]), stack = [[0, points.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop();
+    if (b - a < 2) continue;
+    let far = 0, at = a + 1;
+    for (let i = a + 1; i < b; i++) { const d = distToSegment(xy[i], xy[a], xy[b]); if (d > far) { far = d; at = i; } }
+    if (far > tolerance || unsafe(xy[a], xy[b])) { keep.add(at); stack.push([a, at], [at, b]); }
+  }
+  return points.filter((_, i) => keep.has(i));
+}
+
+// Googles „Encoded Polyline“ (5 Nachkommastellen), Teilstücke durch Leerzeichen getrennt
+function encodePiece(points) {
+  let out = '', last = [0, 0];
+  for (const p of points) {
+    const now = p.map(v => Math.round(v * 1e5));
+    now.forEach((v, i) => {
+      let d = v - last[i]; d = d < 0 ? ~(d << 1) : d << 1;
+      while (d >= 32) { out += String.fromCharCode((32 | (d & 31)) + 63); d >>= 5; }
+      out += String.fromCharCode(d + 63);
+    });
+    last = now;
+  }
+  return out;
+}
+export function decodeTrack(track) {
+  return String(track || '').split(' ').filter(Boolean).map(text => {
+    const points = []; let i = 0; const at = [0, 0];
+    while (i < text.length) {
+      for (const k of [0, 1]) {
+        let value = 0, shift = 0, c;
+        do { c = text.charCodeAt(i++) - 63; value |= (c & 31) << shift; shift += 5; } while (c >= 32);
+        at[k] += value & 1 ? ~(value >> 1) : value >> 1;
+      }
+      points.push(at.map(v => v / 1e5));
+    }
+    return points;
+  });
+}
+function validTrack(track) {
+  return typeof track === 'string' && track.length <= TRACK_MAX && /^[?-~]+( [?-~]+)*$/.test(track)
+    && decodeTrack(track).every(piece => piece.length > 1 && piece.every(([lat, lon]) => Math.abs(lat) <= 90 && Math.abs(lon) <= 180));
+}
+
+// Macht aus den GPS-Abschnitten einer Aufzeichnung ([[lat, lon], …] je Abschnitt) die speicherbare Strecke.
+// null: keine GPS-Daten · '': nichts übrig, was man zeigen könnte
+export function makeTrack(segments) {
+  const all = segments.flat();
+  if (all.length < 2) return null;
+  const toXY = flat(all[0]);
+  const zones = [all[0], all.at(-1)].map(p => toXY(zoneAround(p)));
+  const unsafe = (a, b) => zones.some(z => distToSegment(z, a, b) < HIDE);
+  const joined = [];
+  for (const segment of segments) {
+    if (!segment.length) continue;
+    const last = joined.at(-1), [a, b] = last ? [toXY(last.at(-1)), toXY(segment[0])] : [];
+    if (last && Math.hypot(a[0] - b[0], a[1] - b[1]) <= JOIN) joined[joined.length - 1] = last.concat(segment); else joined.push([...segment]);
+  }
+  let pieces = [];
+  for (const segment of joined) {
+    let piece = [], prev = null;
+    const close = () => { if (piece.length > 1) pieces.push(piece); piece = []; };
+    for (const p of segment) {
+      const xy = toXY(p);
+      if (unsafe(xy, xy)) { close(); prev = null; continue; }
+      // Bei Lücken in der Aufzeichnung darf auch die Verbindungslinie nicht durch die Sperrzone führen
+      if (prev && unsafe(prev, xy)) close();
+      piece.push(p); prev = xy;
+    }
+    close();
+  }
+  const length = piece => piece.map(toXY).reduce((sum, p, i, xy) => i ? sum + Math.hypot(p[0] - xy[i - 1][0], p[1] - xy[i - 1][1]) : 0, 0);
+  pieces = pieces.filter(p => length(p) >= MIN_PIECE);
+  if (pieces.reduce((sum, p) => sum + length(p), 0) < MIN_TRACK) return '';
+  for (let tolerance = 12; tolerance < 1000; tolerance *= 1.5) {
+    const text = pieces.map(p => encodePiece(simplify(p, tolerance, toXY, unsafe))).join(' ');
+    if (text.length <= TRACK_MAX) return text;
+  }
+  return '';
+}
+
+// SVG-Pfade der Strecke, mittig und formatfüllend in einer Fläche von w × h
+export function trackPaths(track, w, h, pad) {
+  const pieces = decodeTrack(track);
+  if (!pieces.length) return [];
+  const toXY = flat(pieces[0][0]), xy = pieces.map(p => p.map(toXY)), all = xy.flat();
+  const [xs, ys] = [0, 1].map(k => all.map(p => p[k]));
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const scale = Math.min((w - 2 * pad) / Math.max(x1 - x0, 1), (h - 2 * pad) / Math.max(y1 - y0, 1));
+  const place = ([x, y]) => `${(w / 2 + (x - (x0 + x1) / 2) * scale).toFixed(1)} ${(h / 2 - (y - (y0 + y1) / 2) * scale).toFixed(1)}`;
+  return xy.map(p => 'M' + p.map(place).join('L'));
 }
 
 // Gleiche Aufzeichnung? (Dateihash oder Startzeit ±2 s und Distanz ±120 m)
