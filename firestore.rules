@@ -25,13 +25,13 @@ service cloud.firestore {
     }
 
     function validRun(d) {
-      return d.keys().hasOnly(['owner', 'date', 'start', 'km', 'duration', 'hr', 'up', 'source', 'hash', 'note', 'created', 'edited'])
+      return d.keys().hasOnly(['owner', 'date', 'start', 'km', 'duration', 'hr', 'up', 'source', 'hash', 'note', 'created', 'edited', 'track'])
         && d.owner == request.auth.uid
         && isoDate(d.date)
         && d.km is number && d.km > 0 && d.km < 500
         && d.source in ['manuell', 'FIT', 'TCX', 'GPX', 'CSV', 'Garmin']
         && optNumber(d, 'duration') && optNumber(d, 'hr') && optNumber(d, 'up')
-        && optString(d, 'start', 40) && optString(d, 'hash', 64) && optString(d, 'note', 500) && optString(d, 'edited', 40)
+        && optString(d, 'start', 40) && optString(d, 'hash', 64) && optString(d, 'note', 500) && optString(d, 'edited', 40) && optString(d, 'track', 1500)
         && d.created is string;
     }
     match /runs/{id} {

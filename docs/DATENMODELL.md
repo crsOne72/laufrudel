@@ -6,7 +6,7 @@ Alle Collections liegen auf oberster Ebene, damit der Feed mit einer einzigen Ab
 |---|---|---|---|
 | `allowedUsers` | UID | beliebig (z. B. `enabled: true`) | nur in der Konsole |
 | `profiles` | UID | `name` (≤ 40 Zeichen), `updated` | nur die eigene UID |
-| `runs` | zufällige UUID | `owner`, `date` (JJJJ-MM-TT), `km`, optional `start`, `duration` (s), `hr`, `up`, `hash` (SHA-256 der Datei oder `garmin:<Aktivitäts-ID>`), `note`, `source` (manuell/FIT/TCX/GPX/CSV/Garmin), `created`, `edited` (Zeitpunkt der letzten Korrektur) | nur Besitzer; beim Ändern bleibt `created` gleich |
+| `runs` | zufällige UUID | `owner`, `date` (JJJJ-MM-TT), `km`, optional `start`, `duration` (s), `hr`, `up`, `hash` (SHA-256 der Datei oder `garmin:<Aktivitäts-ID>`), `note`, `source` (manuell/FIT/TCX/GPX/CSV/Garmin), `created`, `edited` (Zeitpunkt der letzten Korrektur), `track` (gekürzte Strecke, ≤ 1500 Zeichen) | nur Besitzer; beim Ändern bleibt `created` gleich |
 | `challenges` | zufällige UUID | `owner`, `title`, `description`, `kind` (distance/count/months), `target`, `minKm`, `from`, `to`, `participants` (UIDs), `created` | Besitzer alles; andere nur sich selbst in `participants` ein- oder austragen |
 | `races` | zufällige UUID | `owner`, `title` (≤ 80), `date` (JJJJ-MM-TT), optional `time` (hh:mm, deutsche Zeit), `place`, `url` (http/https), `note`, `distances` (1 bis 8 Werte in km), `entries` (UID → km, wer welche Distanz läuft), `created`, `updated` | Besitzer alles außer fremden Einträgen; andere nur den eigenen Schlüssel in `entries` |
 | `plans` | UID | `goal` (k5/k10/hm/m), optional `title`, `level` (start/mid/pro), `from`, `race` (JJJJ-MM-TT), `days` (0 = Montag … 6 = Sonntag), `longest` (km), `sessions` (Liste aus `date`, `type` locker/tempo/intervall/lang/rennen, `km`), `created`, `updated` | nur die eigene UID; auch lesen darf nur sie |
@@ -23,6 +23,16 @@ Der Fortschritt wird im Browser aus den Läufen berechnet und nicht gespeichert.
 
 Besitzer können Datum, Distanz, Dauer, Puls, Höhenmeter und Notiz ändern. `source`, `start` und `hash` bleiben erhalten, damit ein erneuter Import oder Garmin-Abruf den Lauf weiter als vorhanden erkennt, auch wenn sein Datum verschoben wurde. Wird ein importierter Lauf gelöscht, kann ihn ein späterer Abruf über denselben Zeitraum wieder anlegen.
 
+## Strecke
+
+`track` enthält die Strecke ohne Start und Ziel als „Encoded Polyline“ (fünf Nachkommastellen), Teilstücke sind durch Leerzeichen getrennt. Ein leerer Text heißt „bewusst ohne Strecke“ (entfernt oder zu kurz), damit die App sie nicht erneut anbietet. Fehlt das Feld, kann ein späterer Import oder Garmin-Abruf die Strecke nachtragen.
+
+Gekürzt wird im Browser, bevor irgendetwas gespeichert wird. Die vollständige Aufzeichnung verlässt das Gerät nicht. Alle Punkte im Umkreis von 600 m um Start und Ziel fallen weg, auch wenn man unterwegs noch einmal dort vorbeiläuft. Der Kreis liegt um die Mitte eines festen Rasterfelds von 400 × 400 m, in dem der Start liegt. So bleiben mindestens 317 m um die Haustür verborgen, und aus mehreren Läufen lässt sich höchstens das Rasterfeld ablesen, nicht die Adresse. Was bleibt, wird auf rund 12 m Genauigkeit vereinfacht. Ist nach dem Kürzen weniger als 500 m übrig, gibt es keine Strecke.
+
+Die Laufkarte zeichnet die Linie ohne Kartenhintergrund, weil jeder Kartendienst sonst erfahren würde, wo gelaufen wurde.
+
+Solange die Regeln mit `track` nicht veröffentlicht sind, lehnt Firestore Läufe mit diesem Feld ab. Die App speichert sie dann ohne Strecke und weist darauf hin.
+
 ## Trainingsplan
 
 Jede Person hat höchstens einen Plan, ein neuer ersetzt den alten. Die Einheiten werden einmal erzeugt und gespeichert, damit verschobene und gestrichene Einheiten erhalten bleiben und spätere Änderungen am Generator laufende Pläne nicht verändern. Phase und Erholungswoche ergeben sich aus Wochennummer, Planlänge und Ziel und werden nicht gespeichert.
@@ -37,4 +47,4 @@ Zeiten nach dem Rennen werden nicht gespeichert, sondern aus den Läufen am Renn
 
 ## Spark-Grenzen
 
-Der Feed lädt die neuesten 300 Läufe. Challenge-Fortschritt und Dublettenprüfung beim Import laden dagegen alle Läufe ihres Zeitraums (Abfrage nur über `date`, kein zusammengesetzter Index nötig). Damit korrigierte Läufe auf einem anderen Datum nicht doppelt importiert werden, gleicht die Dublettenprüfung zusätzlich über `hash` (in-Abfrage, je 30 Werte) und die eigenen Läufe im Feed ab. Die Übersicht lädt zusätzlich die Läufe aller Mitglieder aus dieser und den vier Wochen davor (Abfrage nur über `date`). Die Statistik lädt beim Öffnen einmal alle eigenen Läufe (Abfrage nur über `owner`) und behält sie bis zur nächsten Änderung im Speicher. Mit Trainingsplan kommen ein Dokument und die Läufe seit Planbeginn dazu (Abfrage nur über `date`). Der Rennkalender lädt alle Rennen, die Läufe eines Renntags erst beim Öffnen eines vergangenen Rennens. Bei einem Freundeskreis bleibt das weit unter den täglichen Gratis-Lesevorgängen (50.000). GPS-Spuren werden bewusst noch nicht in Firestore abgelegt.
+Der Feed lädt die neuesten 300 Läufe. Challenge-Fortschritt und Dublettenprüfung beim Import laden dagegen alle Läufe ihres Zeitraums (Abfrage nur über `date`, kein zusammengesetzter Index nötig). Damit korrigierte Läufe auf einem anderen Datum nicht doppelt importiert werden, gleicht die Dublettenprüfung zusätzlich über `hash` (in-Abfrage, je 30 Werte) und die eigenen Läufe im Feed ab. Die Übersicht lädt zusätzlich die Läufe aller Mitglieder aus dieser und den vier Wochen davor (Abfrage nur über `date`). Die Statistik lädt beim Öffnen einmal alle eigenen Läufe (Abfrage nur über `owner`) und behält sie bis zur nächsten Änderung im Speicher. Mit Trainingsplan kommen ein Dokument und die Läufe seit Planbeginn dazu (Abfrage nur über `date`). Der Rennkalender lädt alle Rennen, die Läufe eines Renntags erst beim Öffnen eines vergangenen Rennens. Bei einem Freundeskreis bleibt das weit unter den täglichen Gratis-Lesevorgängen (50.000). Strecken liegen direkt am Lauf und sind auf 1.500 Zeichen begrenzt, damit diese Abfragen klein bleiben. Vollständige GPS-Spuren werden bewusst nicht abgelegt.

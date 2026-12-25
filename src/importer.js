@@ -1,6 +1,6 @@
 // Datei-Import: FIT, TCX, GPX (je ein Lauf) und CSV (viele Läufe).
 // FIT/TCX/GPX-Logik übernommen aus HM_Challenge.
-import { iso } from './model.js';
+import { iso, makeTrack } from './model.js';
 
 const FIT_SDK = 'https://cdn.jsdelivr.net/npm/@garmin/fitsdk@21.217.0/src/index.js';
 const validDate = t => t && !Number.isNaN(Date.parse(t));
@@ -8,6 +8,7 @@ const num = v => v == null || v === '' ? null : Number.isFinite(+v) ? +v : null;
 const nodes = (el, key) => Array.from(el.getElementsByTagNameNS('*', key));
 const val = (el, key) => nodes(el, key)[0]?.textContent?.trim();
 const direct = (el, key) => Array.from(el.children).find(c => c.localName === key)?.textContent?.trim();
+const SEMI = 180 / 2 ** 31;
 const rad = n => n * Math.PI / 180;
 
 function distance(a, b) {
@@ -20,10 +21,12 @@ export function normalizeFit(messages) {
   const sessions = messages.sessionMesgs || [];
   if (sessions.length !== 1 || !['running', 1].includes(sessions[0].sport)) throw Error('Bitte eine einzelne Laufaktivität auswählen.');
   const s = sessions[0];
+  // Garmin speichert Koordinaten als Bruchteil eines Halbkreises
+  const points = (messages.recordMesgs || []).map(r => r.positionLat == null || r.positionLong == null ? null : point(r.positionLat * SEMI, r.positionLong * SEMI));
   return {
     start: s.startTime?.toISOString(),
     km: num(s.totalDistance) == null ? null : s.totalDistance / 1000,
-    duration: num(s.totalTimerTime), hr: num(s.avgHeartRate), up: num(s.totalAscent), source: 'FIT'
+    duration: num(s.totalTimerTime), hr: num(s.avgHeartRate), up: num(s.totalAscent), track: makeTrack([points.filter(Boolean)]), source: 'FIT'
   };
 }
 
@@ -37,12 +40,15 @@ export function fromXML(xml) {
     const a = acts[0], laps = nodes(a, 'Lap');
     const sum = k => { const v = laps.map(l => num(direct(l, k))); return v.length && v.every(x => x != null) ? v.reduce((x, y) => x + y) : null; };
     const m = sum('DistanceMeters');
-    return { start: val(a, 'Id') || laps[0]?.getAttribute('StartTime'), km: m == null ? null : m / 1000, duration: sum('TotalTimeSeconds'), source: 'TCX' };
+    // Über alle Runden hinweg, sonst entstünde an jeder Rundengrenze eine Lücke
+    const points = nodes(a, 'Trackpoint').map(p => point(val(p, 'LatitudeDegrees'), val(p, 'LongitudeDegrees'))).filter(Boolean);
+    return { start: val(a, 'Id') || laps[0]?.getAttribute('StartTime'), km: m == null ? null : m / 1000, duration: sum('TotalTimeSeconds'), track: makeTrack([points]), source: 'TCX' };
   }
   if (root.localName !== 'gpx') throw Error('Dateiformat nicht erkannt.');
   const tracks = nodes(root, 'trk');
   if (tracks.length !== 1) throw Error('Bitte einen einzelnen aufgezeichneten GPX-Track auswählen.');
   let km = 0, secs = 0, start = null, allTimed = true;
+  const points = [];
   for (const seg of nodes(tracks[0], 'trkseg')) {
     let prev = null, t0 = null, end = null;
     for (const p of nodes(seg, 'trkpt')) {
@@ -51,11 +57,11 @@ export function fromXML(xml) {
       const t = val(p, 'time');
       if (validDate(t)) { start ??= t; t0 ??= Date.parse(t); end = Date.parse(t); } else allTimed = false;
       if (prev) km += distance(prev, xy);
-      prev = xy;
+      prev = xy; points.push(xy);
     }
     if (t0 != null) secs += (end - t0) / 1000;
   }
-  return { start, km, duration: allTimed && secs > 0 ? secs : null, source: 'GPX', estimated: true };
+  return { start, km, duration: allTimed && secs > 0 ? secs : null, track: makeTrack([points]), source: 'GPX', estimated: true };
 }
 
 // ---------- CSV ----------
@@ -156,22 +162,54 @@ export async function readFile(file) {
   const buf = await file.arrayBuffer();
   const name = file.name.toLowerCase();
   if (name.endsWith('.csv')) return runsFromCSV(new TextDecoder().decode(buf));
-  let a;
-  if (name.endsWith('.fit')) {
-    const { Decoder, Stream } = await import(FIT_SDK);
-    const decoder = new Decoder(Stream.fromArrayBuffer(buf));
-    if (!decoder.isFIT() || !decoder.checkIntegrity()) throw Error('Die FIT-Datei ist unvollständig oder beschädigt.');
-    const { messages, errors } = decoder.read();
-    if (errors.length) throw Error('Die FIT-Aufzeichnung konnte nicht gelesen werden.');
-    a = normalizeFit(messages);
-  } else if (/\.(tcx|gpx)$/.test(name)) a = fromXML(new TextDecoder().decode(buf));
-  else throw Error('Bitte FIT, TCX, GPX oder CSV auswählen. Einen ZIP-Export vorher entpacken.');
+  const a = await readActivity(name, buf);
   if (!validDate(a.start) || !(a.km > 0)) throw Error('Für den Import werden eine aufgezeichnete Startzeit und Distanz benötigt.');
   a.start = new Date(a.start).toISOString();
   a.date = iso(new Date(a.start));
   a.km = +a.km.toFixed(3);
   a.hash = await sha256(buf);
   return { runs: [a], skipped: [] };
+}
+
+// Eine einzelne Aufzeichnung (FIT, TCX oder GPX)
+async function readActivity(name, buf) {
+  if (name.endsWith('.fit')) {
+    const { Decoder, Stream } = await import(FIT_SDK);
+    const decoder = new Decoder(Stream.fromArrayBuffer(buf));
+    if (!decoder.isFIT() || !decoder.checkIntegrity()) throw Error('Die FIT-Datei ist unvollständig oder beschädigt.');
+    const { messages, errors } = decoder.read();
+    if (errors.length) throw Error('Die FIT-Aufzeichnung konnte nicht gelesen werden.');
+    return normalizeFit(messages);
+  }
+  if (/\.(tcx|gpx)$/.test(name)) return fromXML(new TextDecoder().decode(buf));
+  throw Error('Bitte FIT, TCX, GPX oder CSV auswählen. Einen ZIP-Export vorher entpacken.');
+}
+
+// Garmin liefert die Originalaufzeichnung als ZIP. Gibt die erste Aktivitätsdatei daraus zurück.
+export async function unzipActivity(buf) {
+  const view = new DataView(buf), broken = () => Error('Garmin hat keine lesbare Aufzeichnung geliefert.');
+  let end = buf.byteLength - 22;
+  while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--;
+  if (end < 0) throw broken();
+  let at = view.getUint32(end + 16, true);
+  for (let n = view.getUint16(end + 10, true); n > 0; n--) {
+    if (at + 46 > buf.byteLength || view.getUint32(at, true) !== 0x02014b50) throw broken();
+    const method = view.getUint16(at + 10, true), size = view.getUint32(at + 20, true), nameLength = view.getUint16(at + 28, true);
+    const name = new TextDecoder().decode(new Uint8Array(buf, at + 46, nameLength)).toLowerCase(), local = view.getUint32(at + 42, true);
+    if (/\.(fit|tcx|gpx)$/.test(name) && (method === 0 || method === 8)) {
+      const from = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+      const data = buf.slice(from, from + size);
+      return { name, buf: method === 0 ? data : await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer() };
+    }
+    at += 46 + nameLength + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+  }
+  throw broken();
+}
+
+// Gekürzte Strecke aus dem ZIP von Garmin; '' heißt: Aufzeichnung ohne (zeigbare) Strecke
+export async function trackFromZip(buf) {
+  const file = await unzipActivity(buf);
+  return (await readActivity(file.name, file.buf)).track ?? '';
 }
 
 // ---------- Garmin Personal API ----------
@@ -192,6 +230,8 @@ export function runFromGarmin(a) {
     note: a.activityName ? String(a.activityName).slice(0, 500) : null,
     // Die Garmin-Aktivitäts-ID dient als Fingerabdruck für die Dublettenprüfung.
     hash: 'garmin:' + a.activityId,
-    source: 'Garmin'
+    source: 'Garmin',
+    // Laufband und Co.: hier lohnt sich der Abruf der Aufzeichnung nicht
+    ...(a.hasPolyline === false ? { gps: false } : {})
   };
 }

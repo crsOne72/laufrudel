@@ -95,3 +95,25 @@ test('Läuft der Garmin-Helfer, gehen alle Abrufe über 127.0.0.1', async () => 
   globalThis.fetch = async url => { if (url.endsWith('/status')) return Response.json({ helfer: 'laufrudel' }); throw new TypeError('weg'); };
   await assert.rejects(garmin.fetchRuns('2027-01-03', '2027-01-04'), /Helfer antwortet nicht/);
 });
+
+test('Strecken: alter Helfer wird erkannt, neuer lädt die Aufzeichnung', async () => {
+  garmin.setUser('anna');
+  garmin.saveSettings({ key: 'k' });
+  let version = '1'; const urls = [];
+  globalThis.fetch = async url => {
+    urls.push(url);
+    if (url.endsWith('/status')) return Response.json({ helfer: 'laufrudel', version });
+    if (url.includes('/token')) return new Response('t');
+    return new Response('', { status: 429 });
+  };
+  assert.equal(await garmin.trackLoader(), null);
+  version = '2';
+  const load = await garmin.trackLoader();
+  await assert.rejects(load('garmin:987'), e => e.status === 429);
+  assert.equal(urls.at(-1), garmin.HELPER + '/download-service/files/activity/987');
+});
+
+test('Laufband ohne GPS wird markiert', () => {
+  assert.equal(runFromGarmin({ ...activity, hasPolyline: false }).gps, false);
+  assert.ok(!('gps' in runFromGarmin({ ...activity, hasPolyline: true })));
+});

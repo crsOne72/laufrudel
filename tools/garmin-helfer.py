@@ -3,16 +3,18 @@
 
 Garmin erlaubt keine Abrufe der Personal API direkt von Webseiten (CORS) und gibt
 Cloud-Servern keine Token. Dieser Helfer läuft deshalb auf deinem eigenen Rechner
-und reicht genau zwei Anfragen der Laufrudel-App an Garmin weiter:
+und reicht genau drei Anfragen der Laufrudel-App an Garmin weiter:
 
   * Schlüssel gegen ein Token tauschen
   * Laufaktivitäten auflisten
+  * die Aufzeichnung einer einzelnen Aktivität laden (für die Strecke)
 
 Er speichert nichts, braucht nur Python 3 (ohne Zusatzpakete) und lauscht nur
 auf 127.0.0.1, ist also von anderen Geräten im Netz nicht erreichbar.
 
 Start:  python garmin-helfer.py        (Beenden mit Strg+C)
 """
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -25,7 +27,9 @@ ROUTES = {
     "POST": "/personalapitoken-service/personal-api/personal-api-key/token",
     "GET": "/activitylist-service/activities/search/activities",
 }
-VERSION = "1"
+# Aufzeichnung einer Aktivität, nur mit reiner Zahl als Kennung
+DOWNLOAD = re.compile(r"/download-service/files/activity/[0-9]{1,20}")
+VERSION = "2"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -64,7 +68,7 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path == "/status":
             return self.reply(200, ('{"helfer":"laufrudel","version":"%s"}' % VERSION).encode(), "application/json")
-        if ROUTES.get(method) != path:
+        if ROUTES.get(method) != path and not (method == "GET" and DOWNLOAD.fullmatch(self.path)):
             return self.reply(404, b"Unbekannter Pfad")
         headers = {"Accept": self.headers.get("Accept", "*/*"), "User-Agent": "laufrudel-garmin-helfer/" + VERSION}
         if self.headers.get("Authorization"):
