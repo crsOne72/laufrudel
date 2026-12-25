@@ -298,6 +298,11 @@ async function previewImport(runs, skipped, title, onDone = () => {}) {
     .map(r => ({ from: r, run: mine.find(m => sameActivity(m, r)) })).filter(x => x.run && x.run.track == null);
   // Läufe ohne GPS (Laufband) einmal abhaken, damit sie nicht immer wieder als fehlend gelten
   const indoor = runs.filter(r => !fresh.includes(r) && r.gps === false).map(r => mine.find(m => sameActivity(m, r))).filter(m => m && m.track == null);
+  if (indoor.length) {
+    const marks = await trackSource(false, 0, () => {});
+    for (const m of indoor) await marks.save(m, '');
+    await reload();
+  }
   const possible = missing.length > 0 || fresh.some(canTrack);
   const outdated = possible && runs.some(r => r.source === 'Garmin') && await garmin.helperOutdated();
   const offer = possible && !outdated;
@@ -317,14 +322,13 @@ async function previewImport(runs, skipped, title, onDone = () => {}) {
     const box = $('#withTracks'), wanted = !!box?.checked;
     if (box) { box.disabled = true; wanted ? localStorage.removeItem(NO_TRACKS) : localStorage.setItem(NO_TRACKS, '1'); }
     const tracks = await trackSource(wanted, [...fresh, ...missing.map(x => x.from)].filter(canTrack).length, text => { btn.textContent = text; });
-    for (const r of fresh) await tracks.save(r, await tracks.of(r, canTrack(r)));
+    for (const r of fresh) await tracks.save(r, r.gps === false ? '' : await tracks.of(r, canTrack(r)));
     if (fresh.length) onDone();
     let added = 0;
     if (wanted) for (const { from, run } of missing) {
       const track = await tracks.of(from, true);
       if (track != null && await tracks.save(run, track) && track) added++;
     }
-    if (wanted) for (const m of indoor) await tracks.save(m, '');
     closeModal();
     const problem = tracks.problem();
     if (problem) openModal('Strecken fehlen noch', `<p>${fresh.length ? `${fresh.length} Lauf/Läufe importiert. ` : ''}${added ? `${added} Strecke${added === 1 ? '' : 'n'} ergänzt. ` : ''}</p><p class="warn">${esc(problem)}</p>`);
@@ -965,6 +969,9 @@ async function moveTrial() {
   const attempt = async (label, fn) => { try { await fn(); } catch (e) { if (e.code !== 'permission-denied') throw e; blocked.push(label); } };
   const tracks = await trackSource(false, 0, () => {});
   for (const r of rest.runs) await tracks.save(r, r.track);
+  for (const { run, track } of rest.tracks) if (!tracks.problem()) await tracks.save(run, track);
+  // Lehnen die Regeln Strecken noch ab, bleibt der Umzug offen und holt sie beim nächsten Mal nach
+  if (tracks.problem()) blocked.push('Strecken');
   if (rest.challenges.length) await attempt('Challenges', async () => { for (const c of rest.challenges) await s.saveChallenge(cleanChallenge({ ...c, id: undefined, owner: me, participants: c.participants.length ? [me] : [] })); });
   if (rest.races.length) await attempt('Rennen', async () => {
     for (const r of rest.races) {
@@ -976,7 +983,7 @@ async function moveTrial() {
   garmin.adoptTrialKey();
   if (!blocked.length) markTrialMoved();
   await reload();
-  if (blocked.length) openModal('Noch nicht alles übernommen', `<p class="warn">${blocked.join(' und ')} noch nicht freigeschaltet: Bitte die aktuellen <a href="https://github.com/crsOne72/laufrudel/blob/main/firestore.rules" target="_blank" rel="noopener">Firestore-Regeln</a> veröffentlichen und noch einmal übernehmen.</p>`);
+  if (blocked.length) openModal('Noch nicht alles übernommen', `<p class="warn">Noch nicht freigeschaltet: ${blocked.join(', ')}. Bitte die aktuellen <a href="https://github.com/crsOne72/laufrudel/blob/main/firestore.rules" target="_blank" rel="noopener">Firestore-Regeln</a> veröffentlichen und noch einmal übernehmen.</p>`);
   else notice('Alles in dein Konto übernommen.');
 }
 

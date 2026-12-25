@@ -135,5 +135,9 @@ test('Umzug aus dem Probemodus überspringt, was schon im Konto liegt', () => {
   const rest = trialRest(trial, account);
   assert.deepEqual(rest.runs.map(r => r.id), ['c', 'd']);
   assert.deepEqual([rest.challenges.length, rest.races.length, rest.plan.goal], [1, 1, 'hm']);
+  // Beim ersten Versuch ohne Strecke gespeichert: Sie bleibt nachzuholen, eine bewusst entfernte nicht
+  const own = { ...trial, runs: [run('b', '2027-01-02', 5, { track: 'abc' })] };
+  const left = track => trialRest(own, { ...account, runs: [run('b', '2027-01-02', 5, { track })] });
+  assert.deepEqual([left(undefined).runs.length, left(undefined).tracks[0].track, left('').tracks.length, left('xyz').tracks.length], [0, 'abc', 0, 0]);
   assert.equal(trialRest(trial, { ...account, plan: { goal: 'm' } }).plan, null);
 });
