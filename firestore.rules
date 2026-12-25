@@ -70,6 +70,32 @@ service cloud.firestore {
       allow delete: if member() && resource.data.owner == request.auth.uid;
     }
 
+    // Rennkalender: für alle sichtbar. `entries` hält fest, wer welche Distanz läuft (UID → km).
+    function validRace(d) {
+      return d.keys().hasOnly(['owner', 'title', 'date', 'time', 'place', 'distances', 'url', 'note', 'entries', 'created', 'updated'])
+        && d.title is string && d.title.size() > 0 && d.title.size() <= 80
+        && isoDate(d.date)
+        && (!('time' in d) || (d.time is string && d.time.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')))
+        && optString(d, 'place', 80) && optString(d, 'note', 500)
+        && (!('url' in d) || (d.url is string && d.url.size() <= 300 && d.url.matches('^https?://.+')))
+        && d.distances is list && d.distances.size() >= 1 && d.distances.size() <= 8
+        && d.entries is map && d.entries.size() <= 100
+        && d.distances.toSet().hasAll(d.entries.values())
+        && d.created is string && d.updated is string;
+    }
+    match /races/{id} {
+      allow read: if member();
+      allow create: if member() && request.resource.data.owner == request.auth.uid
+        && validRace(request.resource.data) && request.resource.data.entries.keys().hasOnly([request.auth.uid]);
+      // Angaben ändert nur, wer das Rennen eingetragen hat. Mitlaufen und absagen kann jeder nur für sich selbst.
+      allow update: if member() && validRace(request.resource.data)
+        && request.resource.data.owner == resource.data.owner && request.resource.data.created == resource.data.created
+        && request.resource.data.entries.diff(resource.data.entries).affectedKeys().hasOnly([request.auth.uid])
+        && (resource.data.owner == request.auth.uid
+          || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['entries']));
+      allow delete: if member() && resource.data.owner == request.auth.uid;
+    }
+
     // Trainingsplan: einer pro Person, Dokument-ID ist die UID. Nur für einen selbst sichtbar.
     function validPlan(d) {
       return d.keys().hasOnly(['goal', 'title', 'level', 'from', 'race', 'days', 'longest', 'sessions', 'created', 'updated'])

@@ -40,6 +40,13 @@ function localStore() {
       const c = data.challenges[id]; const set = new Set(c.participants);
       join ? set.add(uid) : set.delete(uid); c.participants = [...set]; save();
     },
+    async races() { return Object.values(data.races || {}); },
+    async saveRace(r) {
+      const id = r.id || newId(), old = data.races?.[id];
+      data.races = { ...data.races, [id]: { ...r, id, owner: old?.owner || uid, entries: old?.entries || {}, created: old?.created || stamp(), updated: stamp() } }; save(); return id;
+    },
+    async deleteRace(id) { delete data.races[id]; save(); },
+    async setRaceEntry(id, dist) { const { entries } = data.races[id]; if (dist == null) delete entries[uid]; else entries[uid] = dist; save(); },
     async plan() { return data.plan || null; },
     async savePlan(plan) { data.plan = { ...plan, created: plan.created || stamp(), updated: stamp() }; save(); return data.plan; },
     async deletePlan() { delete data.plan; save(); },
@@ -110,6 +117,22 @@ async function cloudStore(config) {
     setParticipation: (id, join) => fs.updateDoc(fs.doc(db, 'challenges', id), {
       participants: join ? fs.arrayUnion(me()) : fs.arrayRemove(me())
     }),
+
+    races: () => list(fs.collection(db, 'races')),
+    // Beim Ändern bleiben die Einträge der anderen unberührt, auch wenn inzwischen jemand dazukam.
+    async saveRace({ id, title, date, time, place, distances, url, note }) {
+      const fields = { title, date, time, place, distances, url, note };
+      if (id) {
+        const change = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v ?? fs.deleteField()]));
+        await fs.updateDoc(fs.doc(db, 'races', id), { ...change, updated: stamp() });
+        return id;
+      }
+      const fresh = newId(), now = stamp();
+      await fs.setDoc(fs.doc(db, 'races', fresh), strip({ ...fields, owner: me(), entries: {}, created: now, updated: now }));
+      return fresh;
+    },
+    deleteRace: id => fs.deleteDoc(fs.doc(db, 'races', id)),
+    setRaceEntry: (id, dist) => fs.updateDoc(fs.doc(db, 'races', id), new fs.FieldPath('entries', me()), dist ?? fs.deleteField()),
 
     // Ein Trainingsplan pro Person, Dokument-ID ist die eigene UID
     async plan() { const d = await fs.getDoc(fs.doc(db, 'plans', me())); return d.exists() ? d.data() : null; },

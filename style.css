@@ -187,15 +187,28 @@ fieldset{border:0;margin:0;padding:0;min-width:0}legend{font-size:.89rem;font-we
 .planpreview{display:grid;gap:3px;background:var(--bg);border-radius:12px;padding:12px 16px;font-size:.9rem}.planpreview.bad,.planpreview .tight{color:var(--bad)}
 .form .warn{margin:0;padding:10px 14px;font-size:.9rem}
 
+/* ---------- Rennkalender ---------- */
+.upnext{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px;margin-top:16px}.upnext>*{margin:0;width:100%;justify-content:flex-start;text-align:left;font-size:1rem;font-weight:400}
+.racedate{display:grid;place-content:center;justify-items:center;flex:none;width:58px;height:62px;border-radius:13px;background:var(--night);color:#fff;line-height:1}
+.racedate b{font:italic 700 1.85rem/1 var(--display)}.racedate small{color:#ff8a55;font-size:.75rem;font-weight:700;margin-top:3px}
+.nexttraining .racedate{width:42px;height:42px;border-radius:12px}.nexttraining .racedate b{font-size:1.3rem;line-height:1}.nexttraining .racedate small{font-size:.62rem;line-height:1;margin-top:1px;color:#ff8a55}
+.nexttraining>span:nth-child(2){min-width:0;overflow-wrap:anywhere}
+.race{position:relative;display:grid;grid-template-columns:58px minmax(0,1fr);gap:14px;align-items:center;padding:20px 21px}.race.mine{border-color:#ffc4ac}.race:hover{border-color:#ffc4ac;box-shadow:0 4px 14px #1724320b}
+.race>:nth-child(n+3){grid-column:1/-1}.race .tags{order:0;margin:0}.race .stack:not([role]){padding:0}.race .stack:not([role]) small{margin:0}
+.racenote{white-space:pre-line;overflow-wrap:anywhere}.choices{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center}
+.choices [aria-pressed=true]{background:var(--ink);color:#fff}
+.runners li{min-height:52px}.runners li+li{border-top:1px solid var(--line)}.runners .avatar{width:34px;height:34px;font-size:.85rem}
+.racefoot{margin-top:20px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}.days.dists{grid-template-columns:repeat(4,auto)}.dists span{padding:0 8px;white-space:nowrap}
+
 /* ---------- Kleinere Bildschirme ---------- */
 @media(max-width:1120px){
   .top{gap:16px}.brand{font-size:1.75rem}.brand img{width:42px}nav{gap:20px}
   .columns{column-gap:18px}.metrics>div{padding:0 16px}
 }
-@media(max-width:900px){
+@media(max-width:985px){
   .wrap{width:min(94%,760px)}.top{height:68px}.brand{font-size:1.85rem}#addRun{margin-left:auto}.account>.ico{display:none}
   nav{position:fixed;inset:auto 0 0;z-index:5;margin:0;background:#fff;height:calc(68px + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom);border-top:1px solid var(--line);box-shadow:0 -1px 12px #14213010;gap:0;justify-content:center}
-  nav button{width:25%;max-width:200px;flex-direction:column;gap:4px;font-size:.81rem}nav button .ico{width:23px;height:23px}nav button.active::after{top:0;bottom:auto;width:38px}
+  nav button{width:20%;max-width:160px;flex-direction:column;gap:4px;font-size:.81rem}nav button .ico{width:23px;height:23px}nav button.active::after{top:0;bottom:auto;width:38px}
   body:not(.guest) footer.wrap{padding-bottom:calc(100px + env(safe-area-inset-bottom))}
   #notice{bottom:calc(84px + env(safe-area-inset-bottom))}
   .columns{grid-template:"challenges" auto "feed" auto "roster" auto/minmax(0,1fr);margin-top:22px}
@@ -228,10 +241,12 @@ fieldset{border:0;margin:0;padding:0;min-width:0}legend{font-size:.89rem;font-we
   .metrics{display:grid;grid-template-columns:repeat(3,auto);justify-content:space-between}.metrics>div{padding:0 0 0 14px}.metrics>div:nth-child(3n+1){padding-left:0;border:0}.metrics b{font-size:1.11rem}.metrics b span{font-size:.76rem}
   .card{padding:18px}.tiles{grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}.tile{padding:14px 16px}.tile strong{font-size:1.8rem}
   .week summary{flex-wrap:wrap;gap:8px 12px;padding:14px 16px}.wname{flex:1;min-width:0}.tags{order:1;flex:1 0 100%}.tags{margin-top:2px}.sessions{padding:0 16px 6px}.nexttraining{padding:12px 16px}.phasehint{margin-top:-6px}
+  .days.dists{grid-template-columns:1fr 1fr}.race{padding:17px}
   .space{margin:24px 0 12px}dialog{padding:20px}.form.inline{grid-template-columns:1fr 1fr}.form.inline button{grid-column:1/-1}
   table{font-size:.86rem}th,td{padding:.55rem .25rem}th:first-child,td:last-child{white-space:normal}td span{white-space:nowrap}
 }
 @media(max-width:380px){
+  nav button{font-size:.74rem}
   .wrap{width:calc(100% - 22px)}.top{gap:8px}.brand{font-size:1.35rem}.brand img{width:30px}#addRun{padding:0 9px;font-size:.76rem}
   .hero{padding:18px 14px}.distance{font-size:3.85rem}.sectionhead h2{font-size:1.2rem}.metrics b{font-size:1rem}
 }
