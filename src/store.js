@@ -32,7 +32,7 @@ function localStore() {
   return {
     mode: 'local',
     onUser(cb) { cb({ uid, email: null }); },
-    async isAllowed() { return true; },
+    async access() { return { allowed: true, admin: false }; },
     async login() { throw Error('Im Probemodus gibt es keine Anmeldung.'); },
     async logout() {},
     async resetPassword() {},
@@ -72,6 +72,7 @@ async function cloudStore(config) {
   ]);
   const app = appSdk.initializeApp(config);
   const auth = au.getAuth(app);
+  auth.languageCode = 'de'; // Sprache der E-Mails von Firebase
   const db = fs.getFirestore(app);
   const me = () => auth.currentUser?.uid;
   const strip = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null));
@@ -80,12 +81,35 @@ async function cloudStore(config) {
   return {
     mode: 'cloud',
     onUser(cb) { au.onAuthStateChanged(auth, u => cb(u && { uid: u.uid, email: u.email })); },
-    async isAllowed(uid) {
-      try { return (await fs.getDoc(fs.doc(db, 'allowedUsers', uid))).exists(); } catch { return false; }
+    // Freigabe der eigenen UID. `name` hat der Admin beim Freischalten aus der Anfrage übernommen.
+    async access(uid) {
+      try {
+        const d = await fs.getDoc(fs.doc(db, 'allowedUsers', uid));
+        return { allowed: d.exists(), admin: d.data()?.admin === true, name: d.data()?.name };
+      } catch { return { allowed: false, admin: false }; }
     },
     login: (email, password) => au.signInWithEmailAndPassword(auth, email, password),
     logout: () => au.signOut(auth),
-    resetPassword: email => au.sendPasswordResetEmail(auth, email),
+    // Mit Rückweg zur App auf der Firebase-Seite; ist die Domain dort nicht freigegeben, geht es ohne
+    async resetPassword(email) {
+      try { await au.sendPasswordResetEmail(auth, email, { url: location.origin + location.pathname }); } catch (e) {
+        if (!/continue-uri/.test(e.code)) throw e;
+        await au.sendPasswordResetEmail(auth, email);
+      }
+    },
+
+    // Beitritt: Konto anlegen und anfragen, ein Admin schaltet frei
+    signUp: (email, password) => au.createUserWithEmailAndPassword(auth, email, password),
+    requestAccess: name => fs.setDoc(fs.doc(db, 'requests', me()), { name, email: auth.currentUser.email, created: stamp() }),
+    async myRequest() { const d = await fs.getDoc(fs.doc(db, 'requests', me())); return d.exists() ? d.data() : null; },
+    requests: () => list(fs.collection(db, 'requests')),
+    async admit({ id, name }) {
+      const batch = fs.writeBatch(db);
+      batch.set(fs.doc(db, 'allowedUsers', id), { enabled: true, name, added: stamp() });
+      batch.delete(fs.doc(db, 'requests', id));
+      await batch.commit();
+    },
+    dropRequest: uid => fs.deleteDoc(fs.doc(db, 'requests', uid)),
 
     async profiles() {
       const out = {};

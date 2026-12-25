@@ -1,6 +1,6 @@
 // Datei-Import: FIT, TCX, GPX (je ein Lauf) und CSV (viele Läufe).
 // FIT/TCX/GPX-Logik übernommen aus HM_Challenge.
-import { iso, makeTrack } from './model.js';
+import { iso, makeTrack, isIsoDate, add, today } from './model.js';
 
 const FIT_SDK = 'https://cdn.jsdelivr.net/npm/@garmin/fitsdk@21.217.0/src/index.js';
 const validDate = t => t && !Number.isNaN(Date.parse(t));
@@ -152,15 +152,16 @@ export function runsFromCSV(text) {
   return { runs, skipped };
 }
 
-async function sha256(buf) {
+export async function sha256(buf) {
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', buf)), x => x.toString(16).padStart(2, '0')).join('');
 }
 
 // Liest eine Datei und liefert immer { runs: [...], skipped: [...] }.
 export async function readFile(file) {
   if (!file || file.size > 32 * 1024 * 1024) throw Error('Bitte eine Datei bis 32 MB wählen.');
-  const buf = await file.arrayBuffer();
-  const name = file.name.toLowerCase();
+  let buf = await file.arrayBuffer(), name = file.name.toLowerCase();
+  // Garmin Connect und Polar Flow geben die Aufzeichnung als ZIP heraus
+  if (name.endsWith('.zip')) ({ name, buf } = await unzipActivity(buf, 'In der ZIP-Datei steckt keine FIT-, TCX- oder GPX-Aufzeichnung.'));
   if (name.endsWith('.csv')) return runsFromCSV(new TextDecoder().decode(buf));
   const a = await readActivity(name, buf);
   if (!validDate(a.start) || !(a.km > 0)) throw Error('Für den Import werden eine aufgezeichnete Startzeit und Distanz benötigt.');
@@ -182,12 +183,12 @@ async function readActivity(name, buf) {
     return normalizeFit(messages);
   }
   if (/\.(tcx|gpx)$/.test(name)) return fromXML(new TextDecoder().decode(buf));
-  throw Error('Bitte FIT, TCX, GPX oder CSV auswählen. Einen ZIP-Export vorher entpacken.');
+  throw Error('Bitte FIT, TCX, GPX, CSV oder eine ZIP-Datei damit auswählen.');
 }
 
 // Garmin liefert die Originalaufzeichnung als ZIP. Gibt die erste Aktivitätsdatei daraus zurück.
-export async function unzipActivity(buf) {
-  const view = new DataView(buf), broken = () => Error('Garmin hat keine lesbare Aufzeichnung geliefert.');
+export async function unzipActivity(buf, message = 'Garmin hat keine lesbare Aufzeichnung geliefert.') {
+  const view = new DataView(buf), broken = () => Error(message);
   let end = buf.byteLength - 22;
   while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--;
   if (end < 0) throw broken();
@@ -234,4 +235,133 @@ export function runFromGarmin(a) {
     // Laufband und Co.: hier lohnt sich der Abruf der Aufzeichnung nicht
     ...(a.hasPolyline === false ? { gps: false } : {})
   };
+}
+
+// ---------- Screenshot und geteilter Text ----------
+// Sucht in erkanntem Text nach Distanz, Laufzeit und Datum. Lauf-Apps ordnen die Werte ganz verschieden
+// an, deshalb zählt neben Einheit und Schriftgröße die nächstgelegene Beschriftung. Steht auch eine Pace
+// da, entscheidet die Rechnung Zeit = Distanz × Pace, welche Werte zusammengehören.
+const LABELS = [
+  ['pace', /pace|tempo|geschwindigkeit|speed|min\s*\/\s*km/gi],
+  ['gross', /gesamtzeit|gesamtdauer|verstrichene\s+zeit|elapsed(?:\s+time)?|total time/gi],
+  ['time', /[a-zäöü]*zeit\b|[a-zäöü]*dauer\b|\b(?:moving |workout )?time\b|\bduration\b/gi],
+  ['km', /distan[zc]e?|strecke|\bkilomet(?:er|re)s?\b|\bkm\b/gi]
+];
+const MONTHS = ['jan(?:uary?|uar)?', 'feb(?:ruary?|ruar)?', 'm(?:ä|a|ae)r(?:z|ch)?', 'apr(?:il)?', 'ma[iy]', 'jun[ie]?', 'jul[iy]?', 'aug(?:ust)?', 'sept?(?:ember)?', 'o[kc]t(?:ober)?', 'nov(?:ember)?', 'de[zc](?:ember)?'];
+const MONTH = `(${MONTHS.join('|')})(?![a-zäöü])\\.?`;
+const MILE = 1.609344;
+
+// Datum aus einer Textzeile, nie in der Zukunft. Ohne Jahr gilt das letzte Vorkommen.
+export function dateInText(text, now) {
+  const build = (y, m, d) => {
+    const make = year => `${year}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    if (y) { const s = make(+y < 100 ? 2000 + +y : +y); return isIsoDate(s) && s <= now ? s : null; }
+    const year = +now.slice(0, 4);
+    return [make(year), make(year - 1)].find(s => isIsoDate(s) && s <= now) || null;
+  };
+  const month = name => MONTHS.findIndex(m => new RegExp(`^${m}$`, 'i').test(name)) + 1;
+  let m;
+  if ((m = text.match(/\b(20\d\d)-(\d\d)-(\d\d)\b/))) return build(m[1], m[2], m[3]);
+  if ((m = text.match(/(?<!\d)(\d{1,2})\.\s?(\d{1,2})\.\s?(20\d\d|\d\d(?![\d:.]))?/)) && +m[2] <= 12) return build(m[3], m[2], m[1]);
+  if ((m = text.match(/(?<!\d)(\d{1,2})\/(\d{1,2})\/(20\d\d|\d\d)(?!\d)/))) return +m[2] > 12 ? build(m[3], m[1], m[2]) : build(m[3], m[2], m[1]);
+  if ((m = text.match(new RegExp(`(?<!\\d)(\\d{1,2})\\.?\\s*${MONTH},?\\s*(20\\d\\d)?`, 'i')))) return build(m[3], month(m[2]), m[1]);
+  if ((m = text.match(new RegExp(`(?<![a-zäöü])${MONTH}\\s*(\\d{1,2})(?!\\d)(?:st|nd|rd|th)?,?\\s*(20\\d\\d)?`, 'i')))) return build(m[3], month(m[1]), m[2]);
+  if (/(?<![a-zäöü])(heute|today)(?![a-zäöü])/i.test(text)) return now;
+  if (/(?<![a-zäöü])(gestern|yesterday)(?![a-zäöü])/i.test(text)) return add(now, -1);
+  return null;
+}
+
+// Text ohne Positionen (geteilt statt fotografiert): Zeilen und Zeichen dienen als Ersatz
+const linesOf = text => text.split(/\r?\n/).map((t, i) => ({ text: t, x0: 0, x1: t.length * 10, y0: i * 30, y1: i * 30 + 20 })).filter(l => l.text.trim());
+
+// Alle Zeitangaben einer Zeile als { at, end, secs, kind }; kind 'pace' oder 'clock', wenn eindeutig
+function timesIn(text) {
+  const out = [], free = m => !out.some(o => m.index < o.end && m.index + m[0].length > o.at);
+  const push = (m, secs, more = {}) => { if (free(m)) out.push({ at: m.index, end: m.index + m[0].length, secs, ...more }); };
+  const perKm = m => /^\s*["”″]?\s*(?:min\.?)?\s*(?:\/|pro|per)\s*(?:km|kilomet)/i.test(text.slice(m.index + m[0].length));
+  for (const m of text.matchAll(/(?<!\d)(\d{1,2})\s*(?:h|std\.?|stunden?|hours?)\s*(?:und\s*)?(\d{1,2})\s*(?:minuten|min\.?|m)?(?![a-z\d])(?:\s*(\d{1,2})\s*(?:sekunden|sek\.?|s)(?![a-z]))?/gi)) push(m, m[1] * 3600 + m[2] * 60 + +(m[3] || 0));
+  for (const m of text.matchAll(/(?<!\d)(\d{1,3})\s*(?:minuten|min\.?|m)\s*(?:und\s*)?(\d{1,2})\s*(?:sekunden|sek\.?|s)(?![a-z])/gi)) push(m, m[1] * 60 + +m[2], perKm(m) ? { kind: 'pace' } : {});
+  for (const m of text.matchAll(/(?<!\d)(\d{1,2})\s?['’′´]\s?([0-5]\d)(?!\d)/g)) push(m, m[1] * 60 + +m[2], { kind: 'pace' });
+  const dated = dateInText(text, '9999-12-31') != null;
+  for (const m of text.matchAll(/(?<![\d:])(\d{1,3}):([0-5]\d)(?::([0-5]\d))?(?![\d:])/g)) {
+    const before = text.slice(0, m.index), after = text.slice(m.index + m[0].length), full = m[3] != null;
+    const clock = !full && (/(?:\bum|\bat|\bab|uhr)\s*$/i.test(before) || /^\s*(?:uhr|[ap]\.?m\b)/i.test(after) || /^\s*[-–]\s*\d{1,2}:\d\d/.test(after) || /\d{1,2}:\d\d\s*[-–]\s*$/.test(before) || (dated && +m[1] < 24));
+    push(m, full ? m[1] * 3600 + m[2] * 60 + +m[3] : m[1] * 60 + +m[2], { short: !full && +m[1] < 10, ...(perKm(m) ? { kind: 'pace' } : clock ? { kind: 'clock' } : {}) });
+  }
+  for (const m of text.matchAll(/(?<![\d:.,])(\d{1,3})\s*(?:minuten|minutes|min\.?)(?!\s*\/|[a-z])/gi)) push(m, m[1] * 60);
+  return out;
+}
+
+// input: Text oder Liste aus { text, x0, y0, x1, y1 } · height: Bildhöhe, um die Uhrzeit am oberen Rand zu übergehen
+// Ergebnis: { km, duration, date, checked } mit null für alles, was nicht gefunden wurde
+export function runFromText(input, { now = today(), height = 0 } = {}) {
+  const lines = typeof input === 'string' ? linesOf(input) : input;
+  const labels = [], times = [], paces = [], dists = [];
+  const box = (l, at, end) => { const w = (l.x1 - l.x0) / Math.max(1, l.text.length); return { x0: l.x0 + at * w, x1: l.x0 + end * w, y0: l.y0, y1: l.y1, line: l }; };
+  const found = [];
+  for (const l of lines) {
+    const values = timesIn(l.text), hits = [];
+    // Eine Zahl mit Einheit; „5:41 km“ ist eine falsch gelesene Pace und keine Distanz
+    for (const m of l.text.matchAll(/(?<![\d:.,'’′])(\d{1,4})(?:\s?[.,]\s?(\d{1,3}))?(\s*(?:km|kilomet(?:er|re)s?|mi|miles?|meilen)(?![a-z/]|\s*\/))?/gi)) {
+      const at = m.index, end = at + m[0].length;
+      if (values.some(v => at < v.end && end > v.at)) continue;
+      const mile = /mi|mei/i.test(m[3] || '');
+      found.push({ ...box(l, at, end), value: +(m[1] + '.' + (m[2] || 0)) * (mile ? MILE : 1), decimals: m[2]?.length || 0, digits: m[1], unit: !!m[3], bare: l.text.trim().length === m[0].trim().length });
+      hits.push([at, end]);
+    }
+    for (const v of values) times.push({ ...box(l, v.at, v.end), ...v, kind: v.kind || (height && l.y1 < height * 0.06 ? 'clock' : undefined) });
+    let typed = false;
+    for (const [type, re] of LABELS) for (const m of l.text.matchAll(re)) {
+      const at = m.index, end = at + m[0].length;
+      if (hits.some(([a, b]) => at < b && end > a) || labels.some(x => x.line === l && at < x.end && end > x.at)) continue;
+      labels.push({ ...box(l, at, end), type, at, end }); typed = true;
+    }
+    if (!typed && !values.length && !hits.length && /[a-zäöü]{3}/i.test(l.text)) labels.push({ ...box(l, 0, l.text.length), type: 'other' });
+  }
+  // Nächstgelegene Beschriftung: in derselben Zeile, sonst direkt darüber oder darunter
+  const labelOf = v => {
+    let best = null, near = Infinity;
+    for (const x of labels) {
+      const across = Math.min(v.x1, x.x1) - Math.max(v.x0, x.x0), row = Math.min(v.y1, x.y1) - Math.max(v.y0, x.y0);
+      let gap;
+      if (row > 0) gap = (x.line === v.line ? 0 : 1) + (x.x0 < v.x0 ? 0.05 : 0.08) * Math.max(0, -across);
+      else if (across > 0) gap = -row + 2;
+      else continue;
+      if (gap < near && gap < 4 * Math.max(v.y1 - v.y0, x.y1 - x.y0)) { near = gap; best = x.type; }
+    }
+    return best;
+  };
+  const tallest = Math.max(1, ...[...times, ...found].map(v => v.y1 - v.y0)), size = v => 2 * (v.y1 - v.y0) / tallest;
+  const durations = [];
+  for (const t of times) {
+    if (t.kind === 'clock') continue;
+    const label = t.kind || labelOf(t);
+    if (label === 'pace') { paces.push(t.secs); continue; }
+    const score = size(t) + ({ time: 5, gross: 3, km: 0 }[label] ?? (label ? -2 : 1));
+    durations.push({ secs: t.secs, score });
+    if (t.short) durations.push({ secs: t.secs * 60, score: score - 2 }); // „1:02“ kann auch h:mm sein
+  }
+  for (const d of found) {
+    const label = d.unit ? 'km' : d.bare || d.decimals ? labelOf(d) : null;
+    if (label !== 'km' || !(d.value > 0)) continue;
+    const score = size(d) + (d.unit ? 4 : 3) + (d.decimals ? 2 : 0);
+    if (d.value < 500) dists.push({ km: d.value, score });
+    if (!d.decimals && d.digits.length >= 3) dists.push({ km: d.value / 100, score: score - 1 }); // übersehenes Komma
+  }
+  let best = null;
+  for (const d of dists.length ? dists : [null]) for (const t of durations.length ? durations : [null]) {
+    let score = (d?.score || 0) + (t?.score || 0), checked = false;
+    if (d && t) {
+      const pace = t.secs / d.km;
+      if (pace < 130 || pace > 1200) score -= 12;
+      checked = paces.some(p => Math.abs(p - pace) <= Math.max(2, p * 0.02));
+      if (checked) score += 10;
+    }
+    if (!best || score > best.score) best = { score, checked, km: d && +d.km.toFixed(2), duration: t && t.secs };
+  }
+  // Passen Distanz und Zeit gar nicht zusammen, ist eine von beiden falsch gelesen: lieber nur die Distanz vorschlagen
+  if (best.km && best.duration && (best.duration / best.km < 130 || best.duration / best.km > 1200)) best.duration = null;
+  let date = null;
+  for (const l of lines) if ((date = dateInText(l.text, now))) break;
+  return { km: best.km || null, duration: best.duration || null, date, checked: best.checked };
 }

@@ -4,7 +4,8 @@ Alle Collections liegen auf oberster Ebene, damit der Feed mit einer einzigen Ab
 
 | Collection | Dokument-ID | Felder | Schreiben |
 |---|---|---|---|
-| `allowedUsers` | UID | beliebig (z. B. `enabled: true`) | nur in der Konsole |
+| `allowedUsers` | UID | `enabled: true`, optional `name` (aus der Anfrage), `added`, `admin: true` (darf in der App freischalten) | anlegen: Konsole oder Admin in der App; ändern, löschen und `admin` nur in der Konsole |
+| `requests` | UID | `name` (≤ 40), `email` (muss zum Konto passen), `created` | nur die eigene UID; lesen und löschen auch Admins |
 | `profiles` | UID | `name` (≤ 40 Zeichen), `updated` | nur die eigene UID |
 | `runs` | zufällige UUID | `owner`, `date` (JJJJ-MM-TT), `km`, optional `start`, `duration` (s), `hr`, `up`, `hash` (SHA-256 der Datei oder `garmin:<Aktivitäts-ID>`), `note`, `source` (manuell/FIT/TCX/GPX/CSV/Garmin), `created`, `edited` (Zeitpunkt der letzten Korrektur), `track` (gekürzte Strecke, ≤ 1500 Zeichen) | nur Besitzer; beim Ändern bleibt `created` gleich |
 | `challenges` | zufällige UUID | `owner`, `title`, `description`, `kind` (distance/count/months), `target`, `minKm`, `from`, `to`, `participants` (UIDs), `created` | Besitzer alles; andere nur sich selbst in `participants` ein- oder austragen |
@@ -18,6 +19,16 @@ Alle Collections liegen auf oberster Ebene, damit der Feed mit einer einzigen Ab
 - `months`: Anzahl Kalendermonate mit mindestens einem Lauf ≥ `minKm`. Die 12-HM-Serie ist `months` mit Ziel 12 und `minKm` 21,0975 (0,5 % Toleranz für Uhrenmessung).
 
 Der Fortschritt wird im Browser aus den Läufen berechnet und nicht gespeichert. So bleibt er immer konsistent, auch wenn Läufe nachträglich korrigiert oder gelöscht werden.
+
+## Beitritt
+
+Wer den Einladungslink (`#einladung`) öffnet, legt ein Konto an und schickt damit eine Anfrage nach `requests`. Das Konto allein gibt noch keinen Zugang. Ein Admin sieht die Anfrage in der Übersicht und unter Konto. „Freischalten“ legt in einem Schritt das Dokument in `allowedUsers` an und löscht die Anfrage. Beim ersten Öffnen übernimmt die App den Namen aus `allowedUsers` ins Profil.
+
+Admin wird man nur über die Konsole (`admin: true` als Boolean). Die Adresse in der Anfrage ist nicht bestätigt, deshalb sollte man nur Leute freischalten, die sich angekündigt haben.
+
+## Screenshots und geteilte Läufe
+
+Screenshots werden im Browser gelesen (`src/screenshot.js`) und weder hochgeladen noch gespeichert. Ein so eingetragener Lauf hat `source: manuell`, weil man die Werte selbst bestätigt, und als `hash` den SHA-256 des Bildes, damit derselbe Screenshot nicht versehentlich zweimal eingetragen wird.
 
 ## Läufe korrigieren
 

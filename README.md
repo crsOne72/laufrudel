@@ -5,9 +5,10 @@ Privates Lauf- und Trainingstool für mich und eingeladene Freunde. Browserbasie
 ## Stand (Schritt 1)
 
 - **Übersicht**: deine Woche im Vergleich zum Schnitt der vier Wochen davor, laufende Challenges, Lauf-Feed des Rudels (neueste zuerst, nach Person filterbar) und Wochenkilometer aller Mitglieder.
-- **Läufe erfassen**: Handeingabe sowie Datei-Import für FIT, TCX, GPX (je ein Lauf) und die Aktivitäten-CSV aus Garmin Connect (viele Läufe auf einmal, nur Laufaktivitäten, Dubletten werden erkannt).
+- **Läufe erfassen**: Handeingabe (Dauer ohne Doppelpunkt tippen), Screenshot aus einer beliebigen Lauf-App (die Texterkennung läuft im Browser, das Bild bleibt auf dem Gerät) sowie Datei-Import für FIT, TCX, GPX (je ein Lauf, auch als ZIP) und die Aktivitäten-CSV aus Garmin Connect (viele Läufe auf einmal, nur Laufaktivitäten, Dubletten werden erkannt).
 - **Challenges** als generischer Baustein: Kilometer sammeln, Anzahl Läufe (ab x km) oder Monate mit Lauf (ab x km). Jeder kann eigene anlegen, andere steigen per „Mitmachen“ ein. Die **12-HM-Serie 2027** ist per Knopfdruck die erste Challenge.
 - **Probemodus**: Ohne Firebase-Konfiguration läuft alles lokal im Browser, ideal zum Ausprobieren.
+- **App auf dem Handy**: Lässt sich auf den Startbildschirm legen. Auf Android erscheint die installierte App im Teilen-Menü und nimmt Screenshots, Text und Aufzeichnungen an. iOS unterstützt das für Web-Apps nicht, dort wählt man den Screenshot in Laufrudel aus.
 - **Rudel-Modus**: Mit Firebase-Konfiguration Anmeldung per E-Mail/Passwort und Freigabeliste `allowedUsers`.
 
 - **Garmin Personal API**: Unter Konto den eigenen Schlüssel aus [Garmin Connect](https://connect.garmin.com/app/settings/personalApiToken) und sein Ablaufdatum eintragen. Danach holt „Garmin abrufen“ in der Übersicht die Läufe seit dem letzten Abruf. Der Schlüssel bleibt nur im Browser des Geräts. Weil Garmin Abrufe direkt von Webseiten blockiert (CORS) und Cloud-Servern keine Token gibt, läuft der Abruf über den kleinen Helfer [`tools/garmin-helfer.py`](tools/garmin-helfer.py) auf dem eigenen Rechner: mit `python` starten (nur Python 3, keine Pakete). Er lauscht nur auf 127.0.0.1, lässt nur die Laufrudel-Seite zu, reicht nur Token-Tausch, Aktivitätsliste und einzelne Aufzeichnungen weiter und speichert nichts. 14 Tage vor Ablauf erinnert die App an einen neuen Schlüssel.
@@ -31,10 +32,10 @@ Dann [localhost:3000](http://localhost:3000) öffnen. Tests (Node 22): `npm test
 1. In der [Firebase-Konsole](https://console.firebase.google.com/) ein neues Projekt (z. B. `laufrudel`) **ohne Abrechnung (Spark)** anlegen und eine Web-App registrieren.
 2. **Authentication → E-Mail/Passwort** aktivieren. Unter Einstellungen → Autorisierte Domains `crsone72.github.io` eintragen.
 3. **Firestore** (EU-Standort, Produktionsmodus) anlegen und den Inhalt von [firestore.rules](firestore.rules) im Rules-Editor veröffentlichen.
-4. Eigenes Konto unter Authentication anlegen und in Firestore das Dokument `allowedUsers/<DEINE_UID>` mit einem beliebigen Feld (z. B. `enabled = true`) erstellen.
+4. Eigenes Konto unter Authentication anlegen und in Firestore das Dokument `allowedUsers/<DEINE_UID>` mit den Feldern `enabled = true` und `admin = true` (beide Typ boolean) erstellen. Mit `admin` lassen sich Freunde direkt in der App freischalten.
 5. Die öffentliche Webkonfiguration (apiKey, authDomain, projectId, appId) als JSON im Repository unter **Settings → Secrets and variables → Actions → Variables** als `FIREBASE_WEB_CONFIG` hinterlegen. Lokal kann man sie alternativ direkt in `firebase-config.js` eintragen.
 
-**Freund einladen:** Konto für ihn in Authentication anlegen (oder er meldet sich an und schickt dir die angezeigte Kennung), dann `allowedUsers/<SEINE_UID>` anlegen. Löschen des Dokuments entzieht den Zugang.
+**Freund einladen:** Unter Konto „Einladung teilen“ und den Link verschicken. Sobald sich jemand darüber ein Konto angelegt hat, steht die Anfrage in der Übersicht: „Freischalten“ antippen, fertig. Zugang entziehen: das Dokument `allowedUsers/<UID>` in der Konsole löschen.
 
 ## GitHub Pages
 
@@ -46,6 +47,8 @@ Unter **Settings → Pages → Build and deployment → Source** „GitHub Actio
 |---|---|
 | `src/model.js` | Reine Logik: Datum, Läufe prüfen, Analytik, Challenge-Fortschritt, HM-Vorlage, Trainingsplan, Rennkalender mit ICS |
 | `src/importer.js` | FIT/TCX/GPX/CSV-Import (aus HM_Challenge übernommen und um CSV erweitert) |
+| `src/screenshot.js` | Texterkennung für Screenshots (Tesseract, wird erst bei Bedarf geladen; `tools/ocr-dateien.mjs` legt sie in den Pages-Build) |
+| `sw.js`, `src/share.js`, `manifest.webmanifest` | App auf dem Handy und Teilen aus anderen Apps |
 | `src/garmin.js` | Garmin Personal API: Schlüssel lokal, Token, Aktivitäten abrufen |
 | `src/store.js` | Datenhaltung: Probemodus (localStorage) oder Firebase, gleiche Schnittstelle |
 | `src/app.js` | Oberfläche: Übersicht (Woche, Feed, Rudel), Challenges, Trainingsplan, Rennkalender, Statistik, Konto |
