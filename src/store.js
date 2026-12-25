@@ -40,6 +40,9 @@ function localStore() {
       const c = data.challenges[id]; const set = new Set(c.participants);
       join ? set.add(uid) : set.delete(uid); c.participants = [...set]; save();
     },
+    async plan() { return data.plan || null; },
+    async savePlan(plan) { data.plan = { ...plan, created: plan.created || stamp(), updated: stamp() }; save(); return data.plan; },
+    async deletePlan() { delete data.plan; save(); },
     exportAll() { return structuredClone(data); }
   };
 }
@@ -106,6 +109,15 @@ async function cloudStore(config) {
     deleteChallenge: id => fs.deleteDoc(fs.doc(db, 'challenges', id)),
     setParticipation: (id, join) => fs.updateDoc(fs.doc(db, 'challenges', id), {
       participants: join ? fs.arrayUnion(me()) : fs.arrayRemove(me())
-    })
+    }),
+
+    // Ein Trainingsplan pro Person, Dokument-ID ist die eigene UID
+    async plan() { const d = await fs.getDoc(fs.doc(db, 'plans', me())); return d.exists() ? d.data() : null; },
+    async savePlan(plan) {
+      const doc = strip({ ...plan, created: plan.created || stamp(), updated: stamp() });
+      await fs.setDoc(fs.doc(db, 'plans', me()), doc);
+      return doc;
+    },
+    deletePlan: () => fs.deleteDoc(fs.doc(db, 'plans', me()))
   };
 }

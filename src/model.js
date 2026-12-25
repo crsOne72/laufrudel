@@ -276,3 +276,173 @@ export function hmSeries(owner, year = 2027) {
     from: `${year}-01-01`, to: `${year}-12-31`, owner, participants: [owner]
   });
 }
+
+// ---------- Trainingsplan ----------
+// Portiert aus dem Laufplaner (trainingsplan/plan_generator.py): Basis → Aufbau → Wettkampf → Taper,
+// jede vierte Woche ruhiger, drei Leistungsstufen. Neu sind frei wählbare Lauftage und lange Läufe,
+// die sich nach Zieldistanz und bisher längstem Lauf richten.
+export const GOALS = {
+  k5: { label: '5 km', km: 5, weeks: 8, taper: 1, long: [8, 10, 13] },
+  k10: { label: '10 km', km: 10, weeks: 10, taper: 1, long: [11, 13, 16] },
+  hm: { label: 'Halbmarathon', km: HM_KM, weeks: 12, taper: 2, long: [16, 18, 21] },
+  m: { label: 'Marathon', km: 42.195, weeks: 16, taper: 3, long: [28, 30, 32] }
+};
+export const LEVELS = {
+  start: { label: 'Anfänger', hint: 'läuft seit Kurzem oder unregelmäßig', rank: 0, base: 4, step: 0.3, long: 5, max: 25, rest: 0.6, days: [1, 3, 6] },
+  mid: { label: 'Fortgeschritten', hint: 'läuft regelmäßig jede Woche', rank: 1, base: 6, step: 0.5, long: 9, max: 50, rest: 0.7, days: [1, 3, 4, 6] },
+  pro: { label: 'Profi', hint: 'viele Kilometer, auch schnelle', rank: 2, base: 8, step: 0.6, long: 13, max: 80, rest: 0.75, days: [0, 1, 3, 4, 6] }
+};
+export const SESSIONS = {
+  locker: { label: 'Lockerer Lauf', share: 1, text: 'Entspanntes Tempo, du kannst dich dabei unterhalten.' },
+  tempo: { label: 'Tempolauf', share: 0.9, text: 'Locker einlaufen, dann der Mittelteil anstrengend, aber gleichmäßig durchzuhalten. Zum Schluss auslaufen.' },
+  intervall: { label: 'Intervalle', share: 0.7, text: 'Einlaufen, dann schnelle Abschnitte mit Trabpausen, zum Beispiel 6 × 400 m. Danach auslaufen. Die Kilometer gelten für alles zusammen.' },
+  lang: { label: 'Langer Lauf', text: 'Die längste Einheit der Woche, ruhig und gleichmäßig. Es geht um die Strecke, nicht ums Tempo.' },
+  rennen: { label: 'Zieltag', text: 'Dafür hast du trainiert. Ruhig angehen und Spaß haben!' }
+};
+export const MIN_WEEKS = 4, MAX_WEEKS = 26, MAX_LONG_STEP = 1.5;
+const MIN_DAYS = 3, MAX_DAYS = 6;
+const PATTERN = { 3: ['locker', 'tempo'], 4: ['locker', 'intervall', 'tempo'], 5: ['locker', 'locker', 'intervall', 'tempo'], 6: ['locker', 'locker', 'locker', 'intervall', 'tempo'] };
+const HARD = ['tempo', 'intervall', 'lang'];
+const daysBetween = (a, b) => Math.round((dateOf(b) - dateOf(a)) / 864e5);
+const half = n => Math.max(2, Math.round(n * 2) / 2);
+export const weekCount = (from, race) => daysBetween(monday(from), monday(race)) / 7 + 1;
+
+// Vorschlag für den Planbeginn: übliche Länge für die Distanz, frühestens heute
+export function suggestStart(goal, race, ref = today()) {
+  const start = add(monday(race), -(GOALS[goal].weeks - 1) * 7);
+  return start < ref ? ref : start;
+}
+
+// Phase einer Woche (nr ab 0). Der Taper richtet sich nach der Zieldistanz, kurze Pläne kürzen ihn.
+export function planPhase(nr, total, goal) {
+  const taper = Math.min(GOALS[goal].taper, Math.floor(total / 4)), last = total - 1 - nr;
+  if (last < taper) return { phase: 'Taper', recovery: false, last };
+  const base = total <= 4 ? 0 : Math.min(3, Math.floor(total / 4));
+  const peak = total <= 4 ? 0 : Math.min(2, Math.floor((total - base - taper) / 3));
+  // Die letzte volle Woche vor dem Taper bleibt hart, sonst fehlt der längste Lauf.
+  return { phase: nr < base ? 'Basis' : last < taper + peak ? 'Wettkampf' : 'Aufbau', recovery: (nr + 1) % 4 === 0 && last > taper, last };
+}
+
+// Verteilt die Einheiten auf die Lauftage: langer Lauf am letzten Lauftag der Woche,
+// schnelle Einheiten möglichst nicht an Nachbartagen (auch nicht am Montag nach dem langen Lauf).
+function layout(days, level) {
+  const long = days.at(-1), rest = days.slice(0, -1);
+  const types = PATTERN[days.length].map(t => level === 'start' && t === 'intervall' ? 'locker' : t);
+  const orders = list => list.length < 2 ? [list] : list.flatMap((x, i) => orders([...list.slice(0, i), ...list.slice(i + 1)]).map(o => [x, ...o]));
+  const clashes = order => {
+    const hard = [...rest.filter((_, i) => HARD.includes(order[i])), long];
+    return hard.reduce((n, d) => n + hard.includes((d + 1) % 7), 0);
+  };
+  const best = orders(types).reduce((m, o) => !m || clashes(o) < clashes(m) ? o : m, null);
+  return [...rest.map((day, i) => ({ day, type: best[i] })), { day: long, type: 'lang' }];
+}
+
+const PLAN_KEYS = ['goal', 'title', 'level', 'from', 'race', 'days', 'longest', 'sessions', 'created', 'updated'];
+
+// Prüft einen Plan, bevor er gespeichert oder erzeugt wird. `days`: 0 = Montag … 6 = Sonntag
+export function cleanPlan(input) {
+  const p = {};
+  for (const k of PLAN_KEYS) if (input[k] != null && input[k] !== '') p[k] = input[k];
+  if (!Object.hasOwn(GOALS, p.goal)) throw Error('Bitte eine Zieldistanz wählen.');
+  if (!Object.hasOwn(LEVELS, p.level)) throw Error('Bitte eine Leistungsstufe wählen.');
+  if (p.title != null) { p.title = String(p.title).trim().slice(0, 80); if (!p.title) delete p.title; }
+  if (!isIsoDate(p.race)) throw Error('Bitte einen gültigen Zieltag angeben.');
+  if (!isIsoDate(p.from)) throw Error('Bitte einen gültigen Planbeginn angeben.');
+  const weeks = p.from < p.race ? weekCount(p.from, p.race) : 0;
+  if (weeks < MIN_WEEKS) throw Error(`Bis zum Zieltag müssen es mindestens ${MIN_WEEKS} Kalenderwochen sein.`);
+  if (weeks > MAX_WEEKS) throw Error(`Ein Plan geht über höchstens ${MAX_WEEKS} Wochen. Bitte später beginnen.`);
+  p.days = [...new Set((p.days || []).map(Number))].filter(d => Number.isInteger(d) && d >= 0 && d <= 6).sort((a, b) => a - b);
+  if (p.days.length < MIN_DAYS || p.days.length > MAX_DAYS) throw Error(`Bitte ${MIN_DAYS} bis ${MAX_DAYS} Lauftage wählen.`);
+  p.longest = +Number(p.longest).toFixed(1);
+  if (!(p.longest >= 1 && p.longest <= 100)) throw Error('Längster Lauf bitte in km zwischen 1 und 100 angeben.');
+  p.sessions = (p.sessions || []).map(({ date, type, km }) => {
+    if (!isIsoDate(date) || date < p.from || date > p.race) throw Error('Das Datum muss zwischen Planbeginn und Zieltag liegen.');
+    if (!Object.hasOwn(SESSIONS, type)) throw Error('Unbekannte Trainingsart.');
+    if (!(Number(km) > 0 && Number(km) <= 100)) throw Error('Distanz bitte in km zwischen 0 und 100 angeben.');
+    return { date, type, km: +Number(km).toFixed(3) };
+  }).sort((a, b) => a.date.localeCompare(b.date));
+  return p;
+}
+
+// Erzeugt aus den Angaben den fertigen Plan mit allen Einheiten
+export function createPlan(input) {
+  const plan = cleanPlan({ ...input, sessions: [] });
+  const { goal, from, race } = plan, level = LEVELS[plan.level], total = weekCount(from, race);
+  const week = layout(plan.days, plan.level), shares = week.reduce((s, x) => s + (SESSIONS[x.type].share || 0), 0);
+  const phases = Array.from({ length: total }, (_, nr) => planPhase(nr, total, goal));
+  const goalLong = GOALS[goal].long[level.rank], top = phases.findLastIndex(p => p.phase !== 'Taper');
+  // Wer schon weiter läuft als nötig, behält das bei, aber in Grenzen.
+  const start = Math.min(plan.longest, goalLong * 1.2), peak = Math.max(start, goalLong);
+  const step = Math.min(MAX_LONG_STEP, (peak - start) / Math.max(1, top));
+
+  phases.forEach(({ phase, recovery, last }, nr) => {
+    const fullLong = start + step * Math.min(nr, top);
+    // Übrige Einheiten: Grundumfang der Stufe, begrenzt durch den langen Lauf und den Wochenumfang
+    const room = (Math.max(level.max, fullLong * 1.8) - fullLong) / shares;
+    let easy = Math.min((level.base + level.step * nr) * ({ Basis: 0.9, Wettkampf: 1.1 }[phase] || 1), fullLong * 0.75, room), long = fullLong;
+    if (recovery) { easy *= level.rest; long *= level.rest; }
+    if (phase === 'Taper') { easy *= [0.6, 0.75, 0.85][last]; long *= [0.4, 0.55, 0.75][last]; }
+    for (const { day, type: planned } of week) {
+      const date = add(monday(from), nr * 7 + day), left = daysBetween(date, race);
+      if (date < from || left < 2) continue; // Ruhetag vor dem Zieltag
+      let type = planned;
+      // Ruhige Wochen und die Basisphase ohne Intervalle; in der letzten Woche nichts Langes mehr
+      if (recovery && type !== 'lang' || type === 'intervall' && phase === 'Basis') type = 'locker';
+      if (left < 7 && (type === 'lang' || type === 'intervall') || left < 4) type = 'locker';
+      plan.sessions.push({ date, type, km: half(type === 'lang' ? long : easy * SESSIONS[type].share) });
+    }
+  });
+  plan.sessions.push({ date: race, type: 'rennen', km: GOALS[goal].km });
+  return cleanPlan(plan);
+}
+
+// Kennzahlen für die Vorschau. `short`: Die Zeit reicht nicht für die üblichen langen Läufe.
+export function planSummary(plan) {
+  const total = weekCount(plan.from, plan.race), weeks = Array(total).fill(0);
+  for (const s of plan.sessions) if (s.type !== 'rennen') weeks[weekCount(plan.from, s.date) - 1] += s.km;
+  const long = Math.max(0, ...plan.sessions.filter(s => s.type === 'lang').map(s => s.km)), usual = GOALS[plan.goal].long[LEVELS[plan.level].rank];
+  return { weeks: total, perWeek: plan.days.length, peak: Math.max(...weeks), long, usual, short: long < usual * 0.9 };
+}
+
+// Ordnet eigene Läufe den Einheiten einer Woche zu: erst der gleiche Tag (mindestens 60 % der Distanz),
+// dann höchstens zwei Tage daneben (mindestens 75 %). Der Zieltag zählt nur am Tag selbst und ganz.
+function matchSessions(sessions, runs) {
+  const days = new Map(), done = new Map();
+  for (const r of runs) days.set(r.date, (days.get(r.date) || 0) + r.km);
+  const take = (s, date) => { done.set(s, round2(days.get(date))); days.delete(date); };
+  for (const s of sessions) if (days.get(s.date) >= s.km * (s.type === 'rennen' ? 0.995 : 0.6)) take(s, s.date);
+  // Ähnlichste Paare zuerst, damit ein langer Lauf nicht für die kurze Einheit am Vortag zählt
+  const pairs = sessions.filter(s => !done.has(s) && s.type !== 'rennen').flatMap(s => [...days]
+    .filter(([date, sum]) => Math.abs(daysBetween(date, s.date)) <= 2 && sum >= s.km * 0.75)
+    .map(([date, sum]) => ({ s, date, gap: Math.abs(sum - s.km) }))).sort((x, y) => x.gap - y.gap);
+  for (const { s, date } of pairs) if (!done.has(s) && days.has(date)) take(s, date);
+  return done;
+}
+
+// Der Plan wochenweise mit Stand aus den eigenen Läufen. `index` zeigt auf plan.sessions.
+// status: done (gelaufen) · today · open (kommt noch) · missed (vorbei, kein passender Lauf)
+export function planWeeks(plan, runs = [], ref = today()) {
+  const total = weekCount(plan.from, plan.race), first = monday(plan.from);
+  const all = plan.sessions.map((s, index) => ({ ...s, index }));
+  const past = runs.filter(r => r.date >= plan.from && r.date <= ref);
+  return Array.from({ length: total }, (_, nr) => {
+    const key = add(first, nr * 7), inWeek = x => monday(x.date) === key;
+    const sessions = all.filter(inWeek), mine = past.filter(inWeek), done = matchSessions(sessions, mine);
+    const { phase, recovery } = planPhase(nr, total, plan.goal);
+    return {
+      key, nr: nr + 1, phase, recovery,
+      planned: round2(sessions.reduce((s, x) => s + x.km, 0)), actual: round2(mine.reduce((s, r) => s + r.km, 0)),
+      sessions: sessions.map(s => ({ ...s, ran: done.get(s) ?? null, status: done.has(s) ? 'done' : s.date === ref ? 'today' : s.date > ref ? 'open' : 'missed' }))
+    };
+  });
+}
+
+export const nextSession = (weeks, ref = today()) => weeks.flatMap(w => w.sessions).find(s => s.status !== 'done' && s.date >= ref) || null;
+
+// Einheit verschieben oder kürzen (change = null streicht sie). Der Zieltag steht fest.
+export function editSession(plan, index, change) {
+  const old = plan.sessions[index];
+  if (!old) throw Error('Diese Einheit gibt es nicht mehr.');
+  if (old.type === 'rennen') throw Error('Der Zieltag lässt sich nur mit einem neuen Plan ändern.');
+  return cleanPlan({ ...plan, sessions: plan.sessions.flatMap((s, i) => i !== index ? [s] : change ? [{ ...s, ...change }] : []) });
+}
