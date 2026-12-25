@@ -446,3 +446,105 @@ export function editSession(plan, index, change) {
   if (old.type === 'rennen') throw Error('Der Zieltag lässt sich nur mit einem neuen Plan ändern.');
   return cleanPlan({ ...plan, sessions: plan.sessions.flatMap((s, i) => i !== index ? [s] : change ? [{ ...s, ...change }] : []) });
 }
+
+// ---------- Rennkalender ----------
+// Ein Rennen gehört dem ganzen Rudel: Es hat eine oder mehrere Distanzen, und `entries` hält fest,
+// wer welche davon läuft (UID → km).
+const RACE_KEYS = ['id', 'owner', 'title', 'date', 'time', 'place', 'distances', 'url', 'note', 'entries', 'created', 'updated'];
+export const MAX_DISTANCES = 8;
+export const raceLabel = dist => RACES.find(r => Math.abs(r.km - dist) < 0.01)?.label || `${km(dist)} km`;
+
+// "7,5 und 15 km" → [7.5, 15]. Das Komma trennt nur, wenn ein Leerzeichen folgt.
+export function parseDistances(text) {
+  return String(text || '').replace(/km|und/gi, ' ').split(/;|,\s|\s+/).filter(Boolean).map(s => Number(s.replace(/,$/, '').replace(',', '.')));
+}
+
+export function cleanRace(input) {
+  const r = {};
+  for (const k of RACE_KEYS) if (input[k] != null && input[k] !== '') r[k] = input[k];
+  for (const [k, max] of [['title', 80], ['place', 80], ['note', 500]]) if (r[k] != null) { r[k] = String(r[k]).trim().slice(0, max); if (!r[k]) delete r[k]; }
+  if (!r.title) throw Error('Das Rennen braucht einen Namen.');
+  if (!isIsoDate(r.date)) throw Error('Bitte ein gültiges Datum angeben.');
+  if (r.time != null && !/^([01]\d|2[0-3]):[0-5]\d$/.test(r.time)) throw Error('Startzeit bitte als hh:mm angeben.');
+  if (r.url != null) {
+    const text = String(r.url).trim();
+    let url;
+    try { url = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(text) ? text : 'https://' + text); } catch { /* unten gemeldet */ }
+    if (!url || !/^https?:$/.test(url.protocol) || !url.hostname.includes('.') || url.href.length > 300) throw Error('Der Link sieht nicht nach einer Webadresse aus.');
+    r.url = url.href;
+  }
+  r.distances = [...new Set((r.distances || []).map(d => +Number(d).toFixed(4)))].sort((a, b) => a - b);
+  if (!r.distances.length) throw Error('Bitte mindestens eine Distanz angeben.');
+  if (r.distances.some(d => !(d > 0 && d < 500))) throw Error('Distanzen bitte in km zwischen 0 und 500 angeben.');
+  if (r.distances.length > MAX_DISTANCES) throw Error(`Ein Rennen kann höchstens ${MAX_DISTANCES} Distanzen haben.`);
+  r.entries = { ...r.entries };
+  const taken = Object.values(r.entries).find(d => !r.distances.includes(d));
+  if (taken != null) throw Error(`Für ${raceLabel(taken)} ist schon jemand eingetragen. Diese Distanz muss bleiben.`);
+  return r;
+}
+
+export const byRaceDay = (a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')) || a.title.localeCompare(b.title, 'de');
+
+// Das nächste Rennen: zuerst das nächste eigene, sonst das nächste im Rudel
+export function nextRace(races, uid, ref = today()) {
+  const coming = races.filter(r => r.date >= ref).sort(byRaceDay);
+  return coming.find(r => r.entries[uid] != null) || coming[0] || null;
+}
+
+export function raceCountdown(date, ref = today()) {
+  const n = daysBetween(ref, date);
+  return n < 0 ? 'Vorbei' : n === 0 ? 'Heute' : n === 1 ? 'Morgen' : `Noch ${n} Tage`;
+}
+
+// Passendes Trainingsplan-Ziel zu einer Renndistanz (±5 %), sonst null
+export const goalFor = dist => Object.keys(GOALS).find(k => Math.abs(GOALS[k].km - dist) <= GOALS[k].km * 0.05) || null;
+
+// Ergebnis je Teilnehmer aus den Läufen am Renntag, mit derselben Toleranz wie bei den Bestzeiten.
+// Längste Distanz zuerst, darin die Schnellsten vorn und Einträge ohne passenden Lauf am Ende.
+export function raceResults(race, runs) {
+  return Object.entries(race.entries).map(([uid, dist]) => ({
+    uid, km: dist, run: fastest(runs.filter(r => r.owner === uid && r.date === race.date && r.duration > 0 && r.km >= dist * 0.995 && r.km <= dist * 1.05))
+  })).sort((a, b) => b.km - a.km || (a.run?.duration ?? Infinity) - (b.run?.duration ?? Infinity) || 0);
+}
+
+// ---------- Kalenderdatei (ICS, RFC 5545) ----------
+const icsText = s => String(s).replace(/\\/g, '\\\\').replace(/([;,])/g, '\\$1').replace(/\r\n?|\n/g, '\\n');
+// Zeilen dürfen höchstens 75 Bytes lang sein; Umlaute und Emojis werden dabei nicht zerteilt.
+function icsFold(line) {
+  const size = c => new TextEncoder().encode(c).length;
+  let out = '', width = 0;
+  for (const c of line) {
+    if (width + size(c) > 75) { out += '\r\n '; width = 1; }
+    out += c; width += size(c);
+  }
+  return out;
+}
+const BERLIN = ['BEGIN:VTIMEZONE', 'TZID:Europe/Berlin',
+  'BEGIN:DAYLIGHT', 'TZOFFSETFROM:+0100', 'TZOFFSETTO:+0200', 'TZNAME:CEST', 'DTSTART:19700329T020000', 'RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU', 'END:DAYLIGHT',
+  'BEGIN:STANDARD', 'TZOFFSETFROM:+0200', 'TZOFFSETTO:+0100', 'TZNAME:CET', 'DTSTART:19701025T030000', 'RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU', 'END:STANDARD',
+  'END:VTIMEZONE'];
+
+// Kalenderdatei für ein oder mehrere Rennen aus Sicht einer Person. Die UID bleibt je Rennen gleich,
+// damit ein erneuter Import den Termin aktualisiert, statt ihn zu verdoppeln. Ohne Startzeit wird es
+// ein ganztägiger Termin, sonst reicht er grob über die Laufzeit (7 min/km, mindestens eine Stunde).
+export function raceCalendar(races, uid, now = new Date()) {
+  const day = s => s.replaceAll('-', ''), utc = d => d.toISOString().replace(/[-:]|\.\d+/g, '');
+  const events = [...races].sort(byRaceDay).flatMap(r => {
+    const mine = r.entries[uid], dists = (mine != null ? [mine] : r.distances).map(raceLabel).join(', ');
+    let when = [`DTSTART;VALUE=DATE:${day(r.date)}`, `DTEND;VALUE=DATE:${day(add(r.date, 1))}`];
+    if (r.time) {
+      const [h, m] = r.time.split(':').map(Number);
+      const end = h * 60 + m + Math.max(60, Math.ceil((mine ?? Math.max(...r.distances)) * 7 / 30) * 30);
+      const at = (date, min) => `${day(date)}T${String(Math.floor(min / 60)).padStart(2, '0')}${String(min % 60).padStart(2, '0')}00`;
+      when = [`DTSTART;TZID=Europe/Berlin:${at(r.date, h * 60 + m)}`, `DTEND;TZID=Europe/Berlin:${at(add(r.date, Math.floor(end / 1440)), end % 1440)}`];
+    }
+    const age = Math.floor((Date.parse(r.updated) - Date.parse(r.created)) / 1000);
+    return ['BEGIN:VEVENT', `UID:${r.id}@laufrudel`, `DTSTAMP:${utc(now)}`, `SEQUENCE:${age > 0 ? age : 0}`, ...when,
+      `SUMMARY:${icsText(`${r.title} (${dists})`)}`,
+      ...(r.place ? [`LOCATION:${icsText(r.place)}`] : []),
+      ...(r.note ? [`DESCRIPTION:${icsText(r.note)}`] : []),
+      ...(r.url ? [`URL:${r.url}`] : []), 'END:VEVENT'];
+  });
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Laufrudel//Rennkalender//DE', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+    ...(races.some(r => r.time) ? BERLIN : []), ...events, 'END:VCALENDAR', ''].map(icsFold).join('\r\n');
+}
