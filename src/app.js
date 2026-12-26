@@ -280,7 +280,7 @@ function viewFeed() {
   const open = state.challenges.filter(c => challengePhase(c).phase !== 'over').sort(byStart);
   const joined = open.filter(isIn), shown = (joined.length ? joined : open).slice(0, 2);
   const option = (value, label) => `<option value="${esc(value)}"${feed.owner === value ? ' selected' : ''}>${esc(label)}</option>`;
-  app.innerHTML = `${wrongBuild()}${reactionHint()}${requestHint()}${trialHint()}${installHint()}${weekHero()}${upNext()}${garminReminder()}${trackHint()}
+  app.innerHTML = `${wrongBuild()}${reactionHint()}${requestBox()}${trialHint()}${installHint()}${weekHero()}${upNext()}${garminReminder()}${trackHint()}
     <div class="columns">
       <section class="col-challenges"><div class="sectionhead"><h2>${icon('trophy')}Challenges</h2><a class="more" href="#challenges">Alle ansehen</a></div>
         ${shown.length ? `<div class="chlist">${shown.map(challengeCard).join('')}</div>` : '<p class="panel empty">Gerade läuft keine Challenge.</p>'}</section>
@@ -1241,12 +1241,16 @@ async function viewWaiting() {
   try { request = await state.store.myRequest(); } catch (e) { console.error(e); blocked = e.code === 'permission-denied'; }
   if (state.user?.uid !== uid || state.allowed) return; // inzwischen ab- oder freigemeldet
   app.innerHTML = `${welcome}<section class="card narrow">${request
-    ? `<h1>Fast geschafft, ${esc(request.name)}</h1><p>Deine Anfrage ist da. Sag Christian kurz Bescheid. Nach der Freischaltung geht es hier direkt los.</p>`
+    ? `<h1>Fast geschafft, ${esc(request.name)}</h1><p>Deine Anfrage ist da. Christian sieht sie aber erst beim nächsten Öffnen der App. Am schnellsten geht es, wenn du kurz Bescheid gibst. Danach geht es hier direkt los.</p>`
     : blocked ? `<h1>Noch nicht freigeschaltet</h1><p>Dein Konto ist angelegt, aber noch nicht im Rudel. Schick diese Kennung an Christian:</p><p><code>${esc(uid)}</code></p>`
       : `<h1>Noch nicht freigeschaltet</h1><p>Schick Christian eine Anfrage, dann kann er dich ins Rudel lassen.</p>
         <form id="askForm" class="form"><label>Dein Name im Rudel<input name="name" maxlength="40" autocomplete="name" required></label><button class="primary">Anfrage schicken</button></form>`}
-    <div class="actions waitfoot"><button class="${request || blocked ? 'primary' : 'secondary'}" id="recheck">Nochmal prüfen</button><button class="secondary" id="out">Abmelden</button></div></section>`;
+    ${request || blocked ? `<button class="primary wide" id="tell">${icon('share')}Christian Bescheid geben</button>` : ''}
+    <div class="actions waitfoot"><button class="secondary" id="recheck">Nochmal prüfen</button><button class="secondary" id="out">Abmelden</button></div></section>`;
   $('#out').onclick = () => guarded(() => state.store.logout());
+  if ($('#tell')) $('#tell').onclick = () => guarded(() => shareText(
+    `Hallo Christian, ich habe mir ein Konto im Laufrudel angelegt (${request ? `${request.name}, ` : ''}${state.user.email}). Schaltest du mich frei?${request ? '' : ` Meine Kennung: ${uid}`}`,
+    location.origin + location.pathname, 'Nachricht kopiert. Füg sie in einen Chat mit Christian ein.'));
   $('#recheck').onclick = () => guarded(async () => { if (!await enter()) notice('Noch nicht freigeschaltet.'); });
   if ($('#askForm')) $('#askForm').onsubmit = e => {
     e.preventDefault(); const name = new FormData(e.target).get('name').trim();
@@ -1254,6 +1258,8 @@ async function viewWaiting() {
   };
 }
 
+// Eigener Behälter, damit sich die Anfragen auffrischen lassen, ohne die Seite neu zu zeichnen
+const requestBox = () => `<div id="requests">${requestHint()}</div>`;
 function requestHint() {
   return state.requests.map(r => `<div class="panel hint first"><span><b>${esc(r.name)} möchte ins Rudel</b><small>${esc(r.email)}. Lass nur Leute rein, die du kennst: Sie sehen alle Läufe.</small></span>
     <span class="actions"><button class="primary" data-admit="${esc(r.id)}">Freischalten</button><button class="secondary" data-refuse="${esc(r.id)}">Ablehnen</button></span></div>`).join('');
@@ -1265,15 +1271,32 @@ function bindRequests() {
   app.querySelectorAll('[data-refuse]').forEach(b => b.onclick = () => { const r = find(b.dataset.refuse); if (confirm(`Anfrage von ${r.name} (${r.email}) ablehnen?`)) act(b, () => state.store.dropRequest(r.id), 'Anfrage abgelehnt.'); });
 }
 
-const inviteSection = () => state.admin ? `<h2>Freunde einladen</h2>${requestHint()}
+const inviteSection = () => state.admin ? `<h2>Freunde einladen</h2>${requestBox()}
   <p class="muted">Schick den Link weiter. Deine Freunde legen damit ihr Konto an, und du schaltest sie hier frei.</p>
   <button class="secondary wide" id="invite">${icon('share')}Einladung teilen</button>` : '';
-async function invite() {
-  const url = `${location.origin}${location.pathname}#einladung`;
-  const text = 'Komm in unser Laufrudel! Leg dir über den Link ein Konto an, dann schalte ich dich frei:';
+const invite = () => shareText('Komm in unser Laufrudel! Leg dir über den Link ein Konto an, dann schalte ich dich frei:',
+  `${location.origin}${location.pathname}#einladung`, 'Einladung kopiert. Füg sie in deine Nachricht ein.');
+
+// Am Handy das Teilen-Menü (WhatsApp, SMS …), sonst in die Zwischenablage
+async function shareText(text, url, copied) {
   if (navigator.share && touch) { try { await navigator.share({ title: 'Laufrudel', text, url }); } catch (e) { if (e.name !== 'AbortError') throw e; } return; }
-  await navigator.clipboard.writeText(`${text} ${url}`); notice('Einladung kopiert. Füg sie in deine Nachricht ein.');
+  await navigator.clipboard.writeText(`${text} ${url}`); notice(copied);
 }
+
+// Zurück in der App: Admins sehen neue Anfragen, Wartende ihre Freischaltung, beides ohne Neuladen
+let checking = false;
+document.addEventListener('visibilitychange', async () => {
+  const { user, store } = state;
+  if (document.hidden || checking || joining || store?.mode !== 'cloud' || !user) return;
+  checking = true;
+  try {
+    if (!state.allowed) { await enter(); return; }
+    if (!state.admin) return;
+    await loadRequests();
+    // Nur die Anfragen auffrischen: Eingaben und offene Dialoge bleiben, und kein Knopf zeigt auf eine erledigte Anfrage
+    if (state.user === user && $('#requests')) { $('#requests').innerHTML = requestHint(); bindRequests(); }
+  } catch (e) { console.warn('Nachladen', e); } finally { checking = false; }
+});
 
 // ---------- Als App aufs Handy ----------
 const HINT_OFF = 'laufrudel.installHinweisAus';

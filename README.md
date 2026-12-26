@@ -35,7 +35,7 @@ Dann [localhost:3000](http://localhost:3000) öffnen. Tests (Node 22): `npm test
 4. Eigenes Konto unter Authentication anlegen und in Firestore das Dokument `allowedUsers/<DEINE_UID>` mit den Feldern `enabled = true` und `admin = true` (beide Typ boolean) erstellen. Mit `admin` lassen sich Freunde direkt in der App freischalten.
 5. Die öffentliche Webkonfiguration (apiKey, authDomain, projectId, appId) als JSON im Repository unter **Settings → Secrets and variables → Actions → Variables** als `FIREBASE_WEB_CONFIG` hinterlegen. Lokal kann man sie alternativ direkt in `firebase-config.js` eintragen.
 
-**Freund einladen:** Unter Konto „Einladung teilen“ und den Link verschicken. Sobald sich jemand darüber ein Konto angelegt hat, steht die Anfrage in der Übersicht: „Freischalten“ antippen, fertig. Zugang entziehen: das Dokument `allowedUsers/<UID>` in der Konsole löschen.
+**Freund einladen:** Unter Konto „Einladung teilen“ und den Link verschicken. Wer sich darüber ein Konto anlegt, kann dir mit „Christian Bescheid geben“ eine fertige Nachricht schicken (WhatsApp, SMS …). Die Anfrage steht in der Übersicht, sobald du die App öffnest oder wieder in den Vordergrund holst: „Freischalten“ antippen, fertig. Zugang entziehen: das Dokument `allowedUsers/<UID>` in der Konsole löschen.
 
 ## GitHub Pages
 
