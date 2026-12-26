@@ -260,6 +260,7 @@ function manualDialog(shot) {
     <button class="primary">Lauf speichern</button></form>
     <div class="dialogfoot"><button class="link" id="appHelp">So kommst du an Läufe aus deiner Lauf-App</button></div>`);
   const form = $('#runForm'), box = $('#shotState');
+  let sharedSport = null; // Sportart aus geteiltem Text, gilt wie der Link auch für den danach gewählten Screenshot
   let doubt = ''; // Grund, warum es kein Lauf sein könnte (Radfahrt)
   let hash = null, link = null, job = 0; // link: Garmin-Kennung aus geteiltem Text, gilt auch für den danach gewählten Screenshot
   const pick = (input, fn) => {
@@ -299,6 +300,10 @@ function manualDialog(shot) {
         found = { km: found?.km ?? seen.km, duration: found?.duration ?? seen.duration, date: found?.date ?? seen.date, sport: found?.sport || seen.sport, speed: found?.speed || seen.speed };
       } else box.innerHTML = '<div class="shot"><p id="shotText"></p></div>';
       const out = $('#shotText');
+      if (text) sharedSport = found.sport;
+      found.sport ||= sharedSport;
+      doubt = found.sport ? `Hier steht „${found.sport}“.` : found.speed ? `Hier stehen ${km(found.speed)} km/h, das ist für einen Lauf sehr schnell.` : '';
+      if (doubt) box.insertAdjacentHTML('beforeend', `<p class="warn"><b>War das wirklich ein Lauf?</b> ${esc(doubt)} Laufrudel zählt nur Läufe.</p>`);
       if (!found.km && !found.duration) {
         out.innerHTML = `<b>Keine Laufwerte gefunden.</b> ${link && !file ? 'Der Link von Garmin verrät keine Werte. Mach in Garmin Connect einen Screenshot vom Lauf und wähl ihn oben aus.' : /https?:\/\//.test(text) && !file ? 'Der Link allein verrät der App keine Werte. Mach einen Screenshot vom Lauf und wähl ihn oben aus.' : file ? 'Am besten klappt die Seite deiner Lauf-App, auf der Distanz und Zeit zusammen stehen.' : 'Teile am besten einen Screenshot, auf dem Distanz und Zeit stehen.'} Oder trag den Lauf hier von Hand ein.`;
         return;
@@ -308,10 +313,8 @@ function manualDialog(shot) {
       form.duration.value = found.duration ? shortClock(found.duration) : '';
       form.date.value = found.date || today();
       update();
-      doubt = found.sport ? `Hier steht „${found.sport}“.` : found.speed ? `Hier stehen ${km(found.speed)} km/h, das ist für einen Lauf sehr schnell.` : '';
       const open = [!found.km && 'die Distanz', !found.duration && 'die Dauer'].filter(Boolean);
       out.innerHTML = `<b>${open.length ? `Fast fertig, ${open[0]} fehlt noch.` : 'Erkannt. Passt alles?'}</b> ${found.date ? `Datum: ${fmtDate(found.date, { weekday: 'long', day: 'numeric', month: 'long' })}.` : 'Ein Datum war nicht zu sehen, deshalb steht unten heute.'}`;
-      if (doubt) box.insertAdjacentHTML('beforeend', `<p class="warn"><b>War das wirklich ein Lauf?</b> ${esc(doubt)} Laufrudel zählt nur Läufe.</p>`);
       if (open.length) form[found.km ? 'duration' : 'km'].focus();
     } catch (e) {
       console.error(e);
