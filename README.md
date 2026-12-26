@@ -4,7 +4,7 @@ Privates Lauf- und Trainingstool für mich und eingeladene Freunde. Browserbasie
 
 ## Stand (Schritt 1)
 
-- **Übersicht**: deine Woche im Vergleich zum Schnitt der vier Wochen davor, laufende Challenges, Lauf-Feed des Rudels (neueste zuerst, nach Person filterbar) und Wochenkilometer aller Mitglieder.
+- **Übersicht**: deine Woche im Vergleich zum Schnitt der vier Wochen davor, laufende Challenges, Lauf-Feed des Rudels (neueste zuerst, nach Person filterbar, mit Likes, Kommentaren und eigenen Lauftiteln) und Wochenkilometer aller Mitglieder.
 - **Läufe erfassen**: Handeingabe (Dauer ohne Doppelpunkt tippen), Screenshot aus einer beliebigen Lauf-App (die Texterkennung läuft im Browser, das Bild bleibt auf dem Gerät) sowie Datei-Import für FIT, TCX, GPX (je ein Lauf, auch als ZIP) und die Aktivitäten-CSV aus Garmin Connect (viele Läufe auf einmal, nur Laufaktivitäten, Dubletten werden erkannt).
 - **Challenges** als generischer Baustein: Kilometer sammeln, Anzahl Läufe (ab x km) oder Monate mit Lauf (ab x km). Jeder kann eigene anlegen, andere steigen per „Mitmachen“ ein. Die **12-HM-Serie 2027** ist per Knopfdruck die erste Challenge.
 - **Probemodus**: Ohne Firebase-Konfiguration läuft alles lokal im Browser, ideal zum Ausprobieren.

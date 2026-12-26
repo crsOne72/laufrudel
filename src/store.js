@@ -43,7 +43,19 @@ function localStore() {
     async runsOf(owner) { return Object.values(data.runs).filter(r => r.owner === owner); },
     async runsByHash(hashes) { return Object.values(data.runs).filter(r => r.hash && hashes.includes(r.hash)); },
     async saveRun(run) { const id = run.id || newId(); data.runs[id] = { ...run, id, owner: uid, created: run.created || stamp() }; save(); return data.runs[id]; },
-    async deleteRun(id) { delete data.runs[id]; save(); },
+    async deleteRun(id) {
+      delete data.runs[id];
+      for (const k of ['likes', 'comments']) data[k] = (data[k] || []).filter(x => x.run !== id);
+      save();
+    },
+    async reactions(ids) { const of = k => (data[k] || []).filter(x => ids.includes(x.run)); return { likes: of('likes'), comments: of('comments') }; },
+    async setLike(run, on) {
+      data.likes = (data.likes || []).filter(l => l.run !== run);
+      if (on) data.likes.push({ run, owner: uid, created: stamp() });
+      save();
+    },
+    async addComment(run, text) { data.comments = [...(data.comments || []), { id: newId(), run, owner: uid, text, created: stamp() }]; save(); },
+    async deleteComment(id) { data.comments = data.comments.filter(c => c.id !== id); save(); },
     async challenges() { return Object.values(data.challenges); },
     async saveChallenge(c) { const id = c.id || newId(); data.challenges[id] = { ...c, id, owner: c.owner || uid, created: c.created || stamp() }; save(); return data.challenges[id]; },
     async deleteChallenge(id) { delete data.challenges[id]; save(); },
@@ -139,7 +151,32 @@ async function cloudStore(config) {
       await fs.setDoc(fs.doc(db, 'runs', id), doc);
       return { ...doc, id };
     },
-    deleteRun: id => fs.deleteDoc(fs.doc(db, 'runs', id)),
+    // Reaktionen zuerst: Fremde darf der Besitzer nur löschen, solange der Lauf noch da ist
+    async deleteRun(id) {
+      try {
+        const found = await Promise.all(['likes', 'comments'].map(k => fs.getDocs(fs.query(fs.collection(db, k), fs.where('run', '==', id)))));
+        await Promise.all(found.flatMap(s => s.docs).map(d => fs.deleteDoc(d.ref)));
+      } catch (e) { if (e.code !== 'permission-denied') throw e; } // Regeln noch ohne Reaktionen
+      await fs.deleteDoc(fs.doc(db, 'runs', id));
+    },
+
+    // Likes und Kommentare zu bestimmten Läufen (höchstens 30 Werte pro in-Abfrage)
+    async reactions(ids) {
+      const load = async name => {
+        const parts = [];
+        for (let i = 0; i < ids.length; i += 30) parts.push(list(fs.query(fs.collection(db, name), fs.where('run', 'in', ids.slice(i, i + 30)))));
+        return (await Promise.all(parts)).flat();
+      };
+      const [likes, comments] = await Promise.all([load('likes'), load('comments')]);
+      return { likes, comments };
+    },
+    // Dokument-ID aus Lauf und Person, damit niemand doppelt zählt
+    setLike(run, on) {
+      const ref = fs.doc(db, 'likes', `${run}_${me()}`);
+      return on ? fs.setDoc(ref, { run, owner: me(), created: stamp() }) : fs.deleteDoc(ref);
+    },
+    addComment: (run, text) => fs.setDoc(fs.doc(db, 'comments', newId()), { run, owner: me(), text, created: stamp() }),
+    deleteComment: id => fs.deleteDoc(fs.doc(db, 'comments', id)),
 
     challenges: () => list(fs.collection(db, 'challenges')),
     async saveChallenge(c) {
