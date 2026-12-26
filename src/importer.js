@@ -46,6 +46,8 @@ export function fromXML(xml) {
   if (root.localName !== 'gpx') throw Error('Dateiformat nicht erkannt.');
   const tracks = nodes(root, 'trk');
   if (tracks.length !== 1) throw Error('Bitte einen einzelnen aufgezeichneten GPX-Track auswählen.');
+  const sport = otherSport(direct(tracks[0], 'type') || '');
+  if (sport) throw Error(`Das ist kein Lauf: In der Datei steht „${sport}“.`);
   let km = 0, secs = 0, start = null, allTimed = true;
   const segments = [];
   for (const seg of nodes(tracks[0], 'trkseg')) {
@@ -245,7 +247,7 @@ const LABELS = [
   ['pace', /pace|tempo|geschwindigkeit|speed|min\s*\/\s*km/gi],
   ['gross', /gesamtzeit|gesamtdauer|verstrichene\s+zeit|elapsed(?:\s+time)?|total time/gi],
   ['time', /[a-zäöü]*zeit\b|[a-zäöü]*dauer\b|\b(?:moving |workout )?time\b|\bduration\b/gi],
-  ['km', /distan[zc]e?|strecke|\bkilomet(?:er|re)s?\b|\bkm\b/gi]
+  ['km', /distan[zc]e?|strecke|\bkilomet(?:er|re)s?\b|\bkm\b(?!\s*\/)/gi]
 ];
 const MONTHS = ['jan(?:uary?|uar)?', 'feb(?:ruary?|ruar)?', 'm(?:ä|a|ae)r(?:z|ch)?', 'apr(?:il)?', 'ma[iy]', 'jun[ie]?', 'jul[iy]?', 'aug(?:ust)?', 'sept?(?:ember)?', 'o[kc]t(?:ober)?', 'nov(?:ember)?', 'de[zc](?:ember)?'];
 const MONTH = `(${MONTHS.join('|')})(?![a-zäöü])\\.?`;
@@ -295,11 +297,22 @@ function timesIn(text) {
   return out;
 }
 
+// Andere Sportart im Text, z. B. „Radfahren“ auf dem Teilen-Bild einer Lauf-App; null, wenn keine dasteht
+const OTHER_SPORT = /(?<![a-zäöüß])(?:radfahr[a-z]*|fahrrad[a-z]*|radtour|rennrad[a-z]*|mountain ?bik[a-z]*|e-?bik[a-z]*|cycling|biking|ride|wandern|wanderung|hiking|hike|spazier[a-zä]*|gehen|walking|walk|schwimm[a-z]*|swimming|swim|rudern|rowing|inlineskat[a-z]*)(?![a-zäöüß])/i;
+export function otherSport(text) {
+  const word = /lauf|jogg|\brun\b/i.test(text) ? null : text.match(OTHER_SPORT)?.[0].toLowerCase();
+  return word ? word[0].toUpperCase() + word.slice(1) : null;
+}
+// Schneller sprinten Hobbyläufer kaum. Ein GPS-Ausreißer ist möglich, deshalb nur ein Hinweis.
+const FAST = 27; // km/h
+const topSpeed = lines => Math.max(0, ...lines.flatMap(l => [...l.text.matchAll(/(\d{1,3}(?:[.,]\d{1,2})?)\s*km\s*\/\s*h/gi)].map(m => +m[1].replace(',', '.'))));
+
 // Garmin teilt nur einen Link ohne Werte. Seine Nummer ist aber dieselbe Kennung wie beim Garmin-Abruf.
 export const garminLink = text => { const id = String(text || '').match(/connect\.garmin\.com\/\S*?activity\/(\d{5,})/i)?.[1]; return id ? 'garmin:' + id : null; };
 
 // input: Text oder Liste aus { text, x0, y0, x1, y1 } · height: Bildhöhe, um die Uhrzeit am oberen Rand zu übergehen
-// Ergebnis: { km, duration, date, checked } mit null für alles, was nicht gefunden wurde
+// Ergebnis: { km, duration, date, checked, sport, speed } mit null für alles, was nicht gefunden wurde.
+// sport: andere Sportart, die dasteht · speed: Tempo in km/h, das für einen Lauf zu hoch ist
 export function runFromText(input, { now = today(), height = 0 } = {}) {
   const lines = typeof input === 'string' ? linesOf(input) : input;
   const labels = [], times = [], paces = [], dists = [];
@@ -310,7 +323,7 @@ export function runFromText(input, { now = today(), height = 0 } = {}) {
     // Eine Zahl mit Einheit; „5:41 km“ ist eine falsch gelesene Pace und keine Distanz
     for (const m of l.text.matchAll(/(?<![\d:.,'’′])(\d{1,4})(?:\s?[.,]\s?(\d{1,3}))?(\s*(?:km|kilomet(?:er|re)s?|mi|miles?|meilen)(?![a-z/]|\s*\/))?/gi)) {
       const at = m.index, end = at + m[0].length;
-      if (values.some(v => at < v.end && end > v.at)) continue;
+      if (values.some(v => at < v.end && end > v.at) || /^\d*\s*km\s*\/\s*h/i.test(l.text.slice(end))) continue; // Geschwindigkeit ist keine Distanz
       const mile = /mi|mei/i.test(m[3] || '');
       found.push({ ...box(l, at, end), value: +(m[1] + '.' + (m[2] || 0)) * (mile ? MILE : 1), decimals: m[2]?.length || 0, digits: m[1], unit: !!m[3], bare: l.text.trim().length === m[0].trim().length });
       hits.push([at, end]);
@@ -369,5 +382,6 @@ export function runFromText(input, { now = today(), height = 0 } = {}) {
   if (best.km && best.duration && (best.duration / best.km < 130 || best.duration / best.km > 1200)) best.duration = null;
   let date = null;
   for (const l of lines) if ((date = dateInText(l.text, now))) break;
-  return { km: best.km || null, duration: best.duration || null, date, checked: best.checked };
+  return { km: best.km || null, duration: best.duration || null, date, checked: best.checked,
+    sport: lines.map(l => otherSport(l.text)).find(Boolean) || null, speed: topSpeed(lines) > FAST ? topSpeed(lines) : null };
 }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { runFromText, dateInText, garminLink } from '../src/importer.js';
+import { runFromText, dateInText, garminLink, otherSport } from '../src/importer.js';
 import { typedDuration, typedSeconds, likelyTwin, knownRun, authMessage } from '../src/model.js';
 
 const now = '2026-12-25';
@@ -88,7 +88,8 @@ test('Garmin Connect: Uhrzeit hinter @, verlesene Einheit, geteilter Link ohne W
   const at = (text, x0, y0, x1, y1) => ({ text, x0, y0, x1, y1 });
   const lines = [at('07:10', 123, 76, 312, 118), at('3 14. Nov. @ 18:00', 53, 494, 392, 533), at('6,20 «m', 51, 826, 334, 912), at('Distanz', 51, 930, 178, 959),
     at('151 bpm', 51, 1047, 320, 1102), at('Herzfrequenz', 50, 1118, 327, 1153), at('38:26', 50, 1233, 214, 1281), at('Gesamtzeit', 50, 1303, 246, 1332), at('510', 619, 1233, 730, 1281), at('Gesamtkalorien', 618, 1303, 890, 1332)];
-  assert.deepEqual(runFromText(lines, { now, height: 2576 }), { km: 6.2, duration: 2306, date: '2026-11-14', checked: false });
+  const { km, duration, date } = runFromText(lines, { now, height: 2576 });
+  assert.deepEqual([km, duration, date], [6.2, 2306, '2026-11-14']);
   const shared = 'Hier ist meine laufen-Aktivität bei Garmin Connect. #beatyesterday https://connect.garmin.com/modern/activity/12345678901';
   assert.equal(runFromText(shared, { now }).km, null);
   assert.equal(garminLink(shared), 'garmin:12345678901');
@@ -99,4 +100,16 @@ test('Lauf vom Screenshot wird beim späteren Garmin-Abruf erkannt', () => {
   const mine = [{ id: 'a', date: now, km: 6.2 }, { id: 'b', date: now, km: 3, start: '2026-12-25T08:00:00Z' }];
   assert.equal(knownRun({ date: now, km: 6.204, start: '2026-12-25T17:00:00Z', hash: 'garmin:1' }, mine)?.id, 'a');
   assert.equal(knownRun({ date: now, km: 3, start: '2026-12-25T17:00:00Z' }, mine), undefined);
+});
+
+test('Radfahrt fällt auf: am Namen der Sportart oder am Höchsttempo', () => {
+  const check = t => { const r = runFromText(t, { now }); return [r.km, r.duration, r.sport, r.speed]; };
+  // „RUNNING“ ist hier nur der Name der App
+  assert.deepEqual(check('RUNNING\nRADFAHREN\n12,40 KM 00:51:10 14,5 KM/H\nDISTANZ DAUER'), [12.4, 3070, 'Radfahren', null]);
+  assert.deepEqual(check('DISTANZ (KM) 12,40\nDAUER 00:51:10\nPACE 04:08 min/km\nMAX. GESCHW. 33,1 km/h'), [12.4, 3070, null, 33.1]);
+  assert.deepEqual(check('Lauf am Morgen\n10 km in 55:00\nMax. 16,4 km/h'), [10, 3300, null, null]);
+  assert.equal(otherSport('Gehen/Laufen'), null);
+  assert.equal(otherSport('Gehzeit'), null);
+  assert.equal(otherSport('cycling'), 'Cycling');
+  assert.equal(otherSport('running'), null);
 });
