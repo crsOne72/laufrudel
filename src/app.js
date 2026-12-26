@@ -165,7 +165,7 @@ function viewFeed() {
   const open = state.challenges.filter(c => challengePhase(c).phase !== 'over').sort(byStart);
   const joined = open.filter(isIn), shown = (joined.length ? joined : open).slice(0, 2);
   const option = (value, label) => `<option value="${esc(value)}"${feed.owner === value ? ' selected' : ''}>${esc(label)}</option>`;
-  app.innerHTML = `${wrongBuild()}${requestHint()}${trialHint()}${installHint()}${weekHero()}${upNext()}${garminReminder()}${trackHint()}
+  app.innerHTML = `${wrongBuild()}${requestBox()}${trialHint()}${installHint()}${weekHero()}${upNext()}${garminReminder()}${trackHint()}
     <div class="columns">
       <section class="col-challenges"><div class="sectionhead"><h2>${icon('trophy')}Challenges</h2><a class="more" href="#challenges">Alle ansehen</a></div>
         ${shown.length ? `<div class="chlist">${shown.map(challengeCard).join('')}</div>` : '<p class="panel empty">Gerade läuft keine Challenge.</p>'}</section>
@@ -1141,6 +1141,8 @@ async function viewWaiting() {
   };
 }
 
+// Eigener Behälter, damit sich die Anfragen auffrischen lassen, ohne die Seite neu zu zeichnen
+const requestBox = () => `<div id="requests">${requestHint()}</div>`;
 function requestHint() {
   return state.requests.map(r => `<div class="panel hint first"><span><b>${esc(r.name)} möchte ins Rudel</b><small>${esc(r.email)}. Lass nur Leute rein, die du kennst: Sie sehen alle Läufe.</small></span>
     <span class="actions"><button class="primary" data-admit="${esc(r.id)}">Freischalten</button><button class="secondary" data-refuse="${esc(r.id)}">Ablehnen</button></span></div>`).join('');
@@ -1152,7 +1154,7 @@ function bindRequests() {
   app.querySelectorAll('[data-refuse]').forEach(b => b.onclick = () => { const r = find(b.dataset.refuse); if (confirm(`Anfrage von ${r.name} (${r.email}) ablehnen?`)) act(b, () => state.store.dropRequest(r.id), 'Anfrage abgelehnt.'); });
 }
 
-const inviteSection = () => state.admin ? `<h2>Freunde einladen</h2>${requestHint()}
+const inviteSection = () => state.admin ? `<h2>Freunde einladen</h2>${requestBox()}
   <p class="muted">Schick den Link weiter. Deine Freunde legen damit ihr Konto an, und du schaltest sie hier frei.</p>
   <button class="secondary wide" id="invite">${icon('share')}Einladung teilen</button>` : '';
 const invite = () => shareText('Komm in unser Laufrudel! Leg dir über den Link ein Konto an, dann schalte ich dich frei:',
@@ -1173,10 +1175,9 @@ document.addEventListener('visibilitychange', async () => {
   try {
     if (!state.allowed) { await enter(); return; }
     if (!state.admin) return;
-    const ids = () => state.requests.map(r => r.id).join(), before = ids();
     await loadRequests();
-    // Nicht neu zeichnen, während jemand tippt oder ein Dialog offen ist; dann zeigt es der nächste Seitenwechsel
-    if (state.user === user && ids() !== before && ['feed', 'konto'].includes(route()) && !modal.open && !document.activeElement?.matches('input, select, textarea')) render();
+    // Nur die Anfragen auffrischen: Eingaben und offene Dialoge bleiben, und kein Knopf zeigt auf eine erledigte Anfrage
+    if (state.user === user && $('#requests')) { $('#requests').innerHTML = requestHint(); bindRequests(); }
   } catch (e) { console.warn('Nachladen', e); } finally { checking = false; }
 });
 
