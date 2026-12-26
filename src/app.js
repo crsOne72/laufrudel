@@ -150,10 +150,7 @@ function runCard(r) {
 function reactionBar(r) {
   const x = reactions.byRun.get(r.id), wait = x ? '' : ' disabled', likes = x?.likes || [], n = x?.comments.length ?? '';
   const liked = likes.includes(state.user.uid), count = x ? likes.length : '';
-  // Eigene Läufe liket man nicht selbst, das Herz zeigt dort, wem der Lauf gefällt
-  const heart = isMine(r) ? `<button data-comments aria-label="${count} Gefällt mir, ansehen"${wait}>`
-    : `<button data-like class="${liked ? 'liked' : ''}" aria-pressed="${liked}" aria-label="Gefällt mir, bisher ${count}"${wait}>`;
-  return `${heart}${icon('heart')}<span>${count}</span></button>
+  return `<button data-like class="${liked ? 'liked' : ''}" aria-pressed="${liked}" aria-label="Gefällt mir, bisher ${count}"${wait}>${icon('heart')}<span>${count}</span></button>
     <button data-comments aria-label="${n === 1 ? '1 Kommentar' : `${n} Kommentare`}, ansehen und schreiben"${wait}>${icon('comment')}<span>${n}</span></button>`;
 }
 

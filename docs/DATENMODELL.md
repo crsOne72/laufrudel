@@ -38,7 +38,7 @@ Besitzer können Titel, Datum, Distanz, Dauer, Puls, Höhenmeter und Notiz ände
 
 ## Reaktionen
 
-Likes und Kommentare liegen in eigenen Collections statt am Lauf, damit niemand fremde Läufe ändern darf. Die Dokument-ID eines Likes besteht aus Lauf und Person, deshalb zählt jede Person höchstens einmal. Den eigenen Lauf kann man in der App nicht liken. Beim Löschen eines Laufs löscht die App zuerst seine Reaktionen und dann den Lauf.
+Likes und Kommentare liegen in eigenen Collections statt am Lauf, damit niemand fremde Läufe ändern darf. Die Dokument-ID eines Likes besteht aus Lauf und Person, deshalb zählt jede Person höchstens einmal. Das gilt auch für den eigenen Lauf. Wem ein Lauf gefällt, steht über den Kommentaren. Beim Löschen eines Laufs löscht die App zuerst seine Reaktionen und dann den Lauf.
 
 Fehlt `title`, leitet die App die Überschrift aus Distanz, Startzeit oder Wochentag ab. Solange die Regeln mit `title`, `likes` und `comments` nicht veröffentlicht sind, blendet die App die Reaktionen aus, speichert Läufe ohne Titel und weist darauf hin.
 
