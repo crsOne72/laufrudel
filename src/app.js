@@ -11,7 +11,8 @@ import {
   shortClock, weekRange, runTitle, initials, weekSummary, challengePhase,
   GOALS, LEVELS, SESSIONS, createPlan, planSummary, planWeeks, nextSession, editSession, suggestStart,
   RACES, cleanRace, parseDistances, raceLabel, byRaceDay, nextRace, raceCountdown, goalFor, raceResults, raceCalendar, trackPaths, withoutTrack, trialRest,
-  typedDuration, typedSeconds, likelyTwin, knownRun, authMessage
+  typedDuration, typedSeconds, likelyTwin, knownRun, authMessage,
+  iso, cleanComment, groupReactions, likedBy, COMMENT_MAX
 } from './model.js';
 
 const $ = s => document.querySelector(s);
@@ -25,6 +26,9 @@ const app = $('#app'), modal = $('#modal');
 // admin: darf freischalten · requests: offene Beitrittsanfragen (nur für Admins)
 // myRuns: alle eigenen Läufe für die Analytik, erst beim Öffnen geladen (null = noch nicht)
 const state = { store: null, user: null, allowed: false, profiles: {}, runs: [], challengeRuns: [], weekRuns: [], challenges: [], myRuns: null, plan: null, planRuns: [], planBlocked: false, races: [], racesBlocked: false, admin: false, requests: [] };
+// Likes und Kommentare je Lauf, nur für die sichtbaren Karten geladen. `turn` zählt eigene Änderungen und
+// Neuladen, damit eine ältere Antwort nichts Neueres überschreibt. blocked: Regeln noch ohne Reaktionen
+const reactions = { byRun: new Map(), fresh: new Set(), turn: 0, blocked: false };
 const PAGE = 10;
 const feed = { owner: 'all', limit: PAGE };
 const nameOf = uid => state.profiles[uid]?.name || 'Unbekannt';
@@ -45,6 +49,7 @@ const closeModal = () => modal.close();
 
 // ---------- Bausteine ----------
 const ICONS = {
+  heart: 'M12 20.5C5 15.5 2.5 12 2.5 8.5A4.8 4.8 0 0 1 12 6.8A4.8 4.8 0 0 1 21.5 8.5C21.5 12 19 15.5 12 20.5Z', comment: 'M12 3.5A8.5 8.5 0 1 1 8 19.5L3.5 20.5L4.5 16A8.5 8.5 0 0 1 12 3.5Z', trash: 'M4 7H20M9 7V4H15V7M6 7 7 21H17L18 7',
   image: 'M3 5H21V19H3ZM3 16 9 11 13 15 16 12 21 16M15.5 9V9.1', file: 'M6 3H14L19 8V21H6ZM14 3V8H19', share: 'M12 15V3M8 7 12 3 16 7M5 12V21H19V12',
   trophy: 'M7 3H17V9C17 17 7 17 7 9ZM7 5H3V7Q3 12 8 12M17 5H21V7Q21 12 16 12M12 15V20M7 21H17',
   plus: 'M12 5V19M5 12H19', down: 'm6 9 6 6 6-6', pulse: 'M2 12H7L10 3L14 21L17 12H22',
@@ -89,6 +94,7 @@ async function reload() {
   ]);
   const span = challengeSpan(challenges);
   const challengeRuns = span ? await state.store.runsBetween(span.from, span.to) : [];
+  reactions.fresh.clear(); reactions.turn++;
   Object.assign(state, { profiles, runs: runs.sort(byNewest), challengeRuns, weekRuns, challenges, myRuns: null });
   render();
 }
@@ -132,12 +138,121 @@ function runCard(r) {
     <div class="between"><div class="person">${avatar(r.owner)}<div><b>${esc(nameOf(r.owner))}${you(r.owner)}</b>
       <span class="small">${dayName(r.date)} · ${esc(r.source)}${r.edited ? ' · <span title="nachträglich korrigiert">bearbeitet</span>' : ''}</span></div></div>
       ${isMine(r) ? `<button class="iconbtn" data-edit-run="${esc(r.id)}" aria-label="Lauf bearbeiten oder löschen" title="Bearbeiten oder löschen">${icon('edit')}</button>` : ''}</div>
-    <h3>${runTitle(r)}</h3>
+    <h3>${esc(runTitle(r))}</h3>
     <div class="metrics">${metric('Distanz', km(r.km), 'km')}${metric('Pace', r.duration ? paceClock(r.duration / r.km) : '—', r.duration ? '/km' : '')}${metric('Zeit', shortClock(r.duration))}${r.hr ? metric('Ø Puls', r.hr, 'bpm') : ''}${r.up ? metric('Anstieg', r.up, 'm') : ''}</div>
     ${map}
     ${r.note ? `<p class="note">${esc(r.note)}</p>` : ''}
+    ${reactions.blocked ? '' : `<div class="reactions" data-reactions="${esc(r.id)}">${reactionBar(r)}</div>`}
   </li>`;
 }
+
+// ---------- Reaktionen ----------
+function reactionBar(r) {
+  const x = reactions.byRun.get(r.id), wait = x ? '' : ' disabled', likes = x?.likes || [], n = x?.comments.length ?? '';
+  const liked = likes.includes(state.user.uid), count = x ? likes.length : '';
+  // Eigene Läufe liket man nicht selbst, das Herz zeigt dort, wem der Lauf gefällt
+  const heart = isMine(r) ? `<button data-comments aria-label="${count} Gefällt mir, ansehen"${wait}>`
+    : `<button data-like class="${liked ? 'liked' : ''}" aria-pressed="${liked}" aria-label="Gefällt mir, bisher ${count}"${wait}>`;
+  return `${heart}${icon('heart')}<span>${count}</span></button>
+    <button data-comments aria-label="${n === 1 ? '1 Kommentar' : `${n} Kommentare`}, ansehen und schreiben"${wait}>${icon('comment')}<span>${n}</span></button>`;
+}
+
+function showReactions(ids) {
+  for (const box of app.querySelectorAll('[data-reactions]')) {
+    const r = ids.includes(box.dataset.reactions) && state.runs.find(x => x.id === box.dataset.reactions);
+    if (!r) continue;
+    const focused = [...box.children].indexOf(document.activeElement);
+    box.innerHTML = reactionBar(r);
+    if (focused >= 0) box.children[focused].focus({ preventScroll: true });
+  }
+}
+
+async function loadReactions(ids) {
+  if (reactions.blocked || !ids.length) return;
+  const { turn } = reactions, { user } = state;
+  let found;
+  try { found = await state.store.reactions(ids); } catch (e) {
+    if (e.code !== 'permission-denied') throw e;
+    if (state.user === user) { reactions.blocked = true; if (route() === 'feed') render(); }
+    return;
+  }
+  if (state.user !== user) return;
+  if (turn !== reactions.turn) return loadReactions(ids);
+  for (const [id, x] of groupReactions(ids, found)) { reactions.byRun.set(id, x); reactions.fresh.add(id); }
+  showReactions(ids);
+}
+
+function bindReactions(runs) {
+  app.querySelectorAll('[data-reactions]').forEach(box => box.onclick = e => {
+    const r = state.runs.find(x => x.id === box.dataset.reactions), b = e.target.closest('button');
+    if (!r || !b) return;
+    if ('like' in b.dataset) guarded(() => toggleLike(r)); else commentDialog(r);
+  });
+  const missing = runs.map(r => r.id).filter(id => !reactions.fresh.has(id));
+  if (missing.length) guarded(() => loadReactions(missing));
+}
+
+const liking = new Set(); // Läufe, deren Like gerade gespeichert wird
+async function toggleLike(r) {
+  if (liking.has(r.id)) return;
+  const me = state.user.uid, on = !reactions.byRun.get(r.id).likes.includes(me);
+  // Sofort zeigen und bei einem Fehler zurücknehmen
+  const show = liked => {
+    const x = reactions.byRun.get(r.id), likes = x.likes.filter(uid => uid !== me);
+    reactions.byRun.set(r.id, { ...x, likes: liked ? [...likes, me] : likes }); reactions.turn++; showReactions([r.id]);
+  };
+  liking.add(r.id); show(on);
+  try { await state.store.setLike(r.id, on); reactions.turn++; } catch (e) { if (state.user?.uid === me) show(!on); throw e; } finally { liking.delete(r.id); }
+}
+
+function commentTime(created) {
+  const d = new Date(created);
+  return Number.isNaN(+d) ? '' : `${dayName(iso(d))}, ${d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr`;
+}
+
+function commentDialog(r) {
+  openModal(runTitle(r), `<p class="small talkinfo">${esc(nameOf(r.owner))}${you(r.owner)} · ${dayName(r.date)} · ${km(r.km)} km</p>
+    <div id="talk"></div>
+    <form id="commentForm" class="form"><label>Dein Kommentar<textarea name="text" rows="2" maxlength="${COMMENT_MAX}" required></textarea></label><button class="primary">Senden</button></form>`);
+  const talk = $('#talk'), form = $('#commentForm');
+  const draw = () => {
+    if (!talk.isConnected) return;
+    const { likes, comments } = reactions.byRun.get(r.id) || { likes: [], comments: [] };
+    talk.innerHTML = `${likes.length ? `<p class="likedby">${icon('heart')}<span>${esc(likedBy(likes, state.user.uid, nameOf))}</span></p>` : ''}
+      ${comments.length ? `<ul class="comments">${comments.map(c => `<li>${avatar(c.owner)}<div><b>${esc(nameOf(c.owner))}${you(c.owner)}</b> <small>${commentTime(c.created)}</small><p>${esc(c.text)}</p></div>
+        ${isMine(c) || isMine(r) ? `<button class="iconbtn" data-drop="${esc(c.id)}" aria-label="Kommentar löschen" title="Kommentar löschen">${icon('trash')}</button>` : ''}</li>`).join('')}</ul>`
+        : '<p class="muted">Noch keine Kommentare.</p>'}`;
+    talk.querySelectorAll('[data-drop]').forEach(b => b.onclick = () => guarded(async () => {
+      if (!confirm('Diesen Kommentar löschen?')) return;
+      b.disabled = true;
+      try { await change(() => state.store.deleteComment(b.dataset.drop)); } finally { b.disabled = false; }
+    }));
+  };
+  const change = async fn => { await fn(); reactions.turn++; await loadReactions([r.id]); draw(); };
+  form.onsubmit = e => {
+    e.preventDefault();
+    guarded(async () => {
+      const text = cleanComment(form.text.value), button = form.querySelector('.primary');
+      button.disabled = true;
+      try { await change(async () => { await state.store.addComment(r.id, text); form.reset(); }); talk.lastElementChild?.lastElementChild?.scrollIntoView({ block: 'nearest' }); } finally { button.disabled = false; }
+    });
+  };
+  draw();
+  // Vielleicht hat inzwischen jemand anderes geschrieben
+  guarded(async () => { await loadReactions([r.id]); draw(); });
+}
+
+const reactionHint = () => reactions.blocked && state.admin ? `<p class="warn first">Likes, Kommentare und eigene Lauftitel sind noch nicht freigeschaltet. Dafür müssen die aktuellen <a href="https://github.com/crsOne72/laufrudel/blob/main/firestore.rules" target="_blank" rel="noopener">Firestore-Regeln</a> einmal in der Firebase-Konsole veröffentlicht werden.</p>` : '';
+
+// Speichert einen Lauf. Kennen die Regeln in Firebase den Titel noch nicht, dann ohne ihn (Ergebnis false).
+async function saveRun(run) {
+  try { await state.store.saveRun(run); return true; } catch (e) {
+    if (e.code !== 'permission-denied' || !run.title) throw e;
+    await state.store.saveRun({ ...run, title: undefined });
+    return false;
+  }
+}
+const NO_TITLE = 'Gespeichert, aber ohne Titel: Dafür müssen erst die neuen Firestore-Regeln veröffentlicht werden.';
 
 function weekHero() {
   const w = weekSummary(state.weekRuns.filter(isMine)), planned = myWeeks().find(x => x.key === w.key)?.planned;
@@ -165,7 +280,7 @@ function viewFeed() {
   const open = state.challenges.filter(c => challengePhase(c).phase !== 'over').sort(byStart);
   const joined = open.filter(isIn), shown = (joined.length ? joined : open).slice(0, 2);
   const option = (value, label) => `<option value="${esc(value)}"${feed.owner === value ? ' selected' : ''}>${esc(label)}</option>`;
-  app.innerHTML = `${wrongBuild()}${requestBox()}${trialHint()}${installHint()}${weekHero()}${upNext()}${garminReminder()}${trackHint()}
+  app.innerHTML = `${wrongBuild()}${reactionHint()}${requestBox()}${trialHint()}${installHint()}${weekHero()}${upNext()}${garminReminder()}${trackHint()}
     <div class="columns">
       <section class="col-challenges"><div class="sectionhead"><h2>${icon('trophy')}Challenges</h2><a class="more" href="#challenges">Alle ansehen</a></div>
         ${shown.length ? `<div class="chlist">${shown.map(challengeCard).join('')}</div>` : '<p class="panel empty">Gerade läuft keine Challenge.</p>'}</section>
@@ -187,7 +302,7 @@ function viewFeed() {
     const next = app.querySelectorAll('.run')[first]; if (next) { next.tabIndex = -1; next.focus({ preventScroll: true }); }
   };
   app.querySelectorAll('[data-edit-run]').forEach(b => b.onclick = () => { const r = state.runs.find(x => x.id === b.dataset.editRun && isMine(x)); if (r) editDialog(r); });
-  bindChallenges(); bindRaces();
+  bindChallenges(); bindRaces(); bindReactions(runs.slice(0, feed.limit));
 }
 
 async function deleteRun(r) {
@@ -201,6 +316,7 @@ async function deleteRun(r) {
 function editDialog(r) {
   openModal('Lauf bearbeiten', `<form id="editForm" class="form">
     <p class="muted">Quelle: ${esc(r.source)}${r.source !== 'manuell' ? ' – Herkunft und Startzeit bleiben für die Dublettenprüfung erhalten.' : ''}</p>
+    <label>Titel<input name="title" maxlength="80" value="${esc(r.title ?? '')}" placeholder="${esc(runTitle({ ...r, title: '' }))}" autocomplete="off"></label>
     <label>Datum<input type="date" name="date" value="${esc(r.date)}" required></label>
     <label>Distanz (km)<input name="km" inputmode="decimal" value="${esc(String(r.km).replace('.', ','))}" required></label>
     <label>Dauer<input name="duration" inputmode="numeric" value="${r.duration ? shortClock(r.duration) : ''}" placeholder="52:30 oder 1:52:30"></label>
@@ -213,15 +329,15 @@ function editDialog(r) {
   $('#editDelete').onclick = () => guarded(() => deleteRun(r));
   if ($('#trackRemove')) $('#trackRemove').onclick = () => guarded(async () => {
     if (!confirm('Strecke von diesem Lauf entfernen? Der Lauf selbst bleibt erhalten.')) return;
-    await state.store.saveRun(cleanRun({ ...r, track: '' })); closeModal(); notice('Strecke entfernt.'); await reload();
+    await saveRun(cleanRun({ ...r, track: '' })); closeModal(); notice('Strecke entfernt.'); await reload();
   });
   $('#editForm').onsubmit = e => {
     e.preventDefault();
     guarded(async () => {
       const f = new FormData(e.target), num = k => String(f.get(k)).trim().replace(',', '.');
-      const changed = editRun(r, { date: f.get('date'), km: num('km'), duration: typedSeconds(f.get('duration')), hr: num('hr'), up: num('up'), note: String(f.get('note')).trim() });
+      const changed = editRun(r, { title: f.get('title'), date: f.get('date'), km: num('km'), duration: typedSeconds(f.get('duration')), hr: num('hr'), up: num('up'), note: String(f.get('note')).trim() });
       if (!changed) { closeModal(); notice('Keine Änderung.'); return; }
-      await state.store.saveRun(changed); closeModal(); notice('Lauf aktualisiert.'); await reload();
+      const full = await saveRun(changed); closeModal(); notice(full ? 'Lauf aktualisiert.' : NO_TITLE, !full); await reload();
     });
   };
 }
@@ -256,6 +372,7 @@ function manualDialog(shot) {
     <output class="small" id="livePace">Dauer ohne Doppelpunkt tippen, z. B. 5230.</output>
     <fieldset><legend>Wann?</legend><div class="when"><button type="button" class="secondary" data-day="${today()}">Heute</button><button type="button" class="secondary" data-day="${add(today(), -1)}">Gestern</button>
       <input type="date" name="date" value="${today()}" max="${today()}" aria-label="Datum" required></div></fieldset>
+    <label>Titel<input name="title" maxlength="80" placeholder="optional, z. B. Morgenrunde am See" autocomplete="off"></label>
     <label>Notiz<input name="note" maxlength="500" placeholder="optional" autocomplete="off"></label>
     <button class="primary">Lauf speichern</button></form>
     <div class="dialogfoot"><button class="link" id="appHelp">So kommst du an Läufe aus deiner Lauf-App</button></div>`);
@@ -333,14 +450,14 @@ function manualDialog(shot) {
     e.preventDefault();
     guarded(async () => {
       const f = new FormData(form), button = form.querySelector('.primary');
-      const run = cleanRun({ date: f.get('date'), km: String(f.get('km')).trim().replace(',', '.'), duration: typedSeconds(f.get('duration')), note: String(f.get('note')).trim(), hash, source: 'manuell' });
+      const run = cleanRun({ title: f.get('title'), date: f.get('date'), km: String(f.get('km')).trim().replace(',', '.'), duration: typedSeconds(f.get('duration')), note: String(f.get('note')).trim(), hash, source: 'manuell' });
       if (doubt && !confirm(`${doubt} Trotzdem als Lauf eintragen?`)) return;
       button.disabled = true;
       try {
         const known = [...await state.store.runsBetween(run.date, run.date), ...(hash ? await state.store.runsByHash([hash]) : [])].filter(isMine);
         const twin = likelyTwin(run, known);
         if (twin && !confirm(`Am ${fmtDate(twin.date)} hast du schon einen Lauf mit ${km(twin.km)} km. Trotzdem eintragen?`)) return;
-        await state.store.saveRun(run); closeModal(); notice('Lauf gespeichert.'); await reload();
+        const full = await saveRun(run); closeModal(); notice(full ? 'Lauf gespeichert.' : NO_TITLE, !full); await reload();
       } finally { button.disabled = false; }
     });
   };
@@ -492,11 +609,11 @@ async function trackSource(wanted, total, progress) {
     // true, wenn der Lauf mit Strecke gespeichert wurde
     async save(r, track) {
       const run = cleanRun({ ...r, track });
-      if (run.track == null) { await state.store.saveRun(run); return false; }
-      try { await state.store.saveRun(run); return true; } catch (e) {
+      if (run.track == null) { await saveRun(run); return false; }
+      try { await saveRun(run); return true; } catch (e) {
         if (e.code !== 'permission-denied') throw e;
         // Regeln in Firebase kennen das Feld noch nicht
-        await state.store.saveRun({ ...run, track: undefined });
+        await saveRun({ ...run, track: undefined });
         blocked = true; problem = 'Strecken sind noch nicht freigeschaltet: Bitte die aktuellen Firestore-Regeln veröffentlichen.';
         return false;
       }
@@ -1341,6 +1458,7 @@ guarded(async () => {
   state.store = await createStore(config);
   state.store.onUser(user => guarded(async () => {
     Object.assign(state, { user, allowed: false, admin: false, requests: [] });
+    Object.assign(reactions, { byRun: new Map(), fresh: new Set(), blocked: false }); reactions.turn++;
     garmin.setUser(user?.uid);
     if (user && joining) await joining.catch(() => {});
     if (state.user !== user) return;

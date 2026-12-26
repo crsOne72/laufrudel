@@ -88,7 +88,7 @@ footer.wrap{color:var(--muted);font-size:.83rem;text-align:center;padding:36px 0
 .avatar{display:inline-grid;place-items:center;flex:none;width:42px;height:42px;border-radius:50%;font-size:1rem;font-weight:700;letter-spacing:-.02em;color:var(--ink)}
 .a0{background:#8cc8ef}.a1{background:#ffc18c}.a2{background:#8fdcb5}.a3{background:#cdb9ee}.a4{background:#f6d56b}.a5{background:#f7aeb0}
 .run{padding:20px 24px;margin-bottom:14px}
-.run h3{font-size:1.28rem;margin:14px 0 12px}
+.run h3{font-size:1.28rem;margin:14px 0 12px;overflow-wrap:anywhere}
 .iconbtn{width:44px;height:44px;margin:-6px -10px -6px 0;border-radius:50%;color:#4e5b68;flex:none}.iconbtn:hover{background:var(--soft)}
 .metrics{display:flex;flex-wrap:wrap;row-gap:12px}
 .metrics>div{display:grid;gap:4px;padding:0 24px;border-left:1px solid var(--line)}
@@ -101,9 +101,17 @@ footer.wrap{color:var(--muted);font-size:.83rem;text-align:center;padding:36px 0
 .check{display:flex;gap:12px;align-items:flex-start;margin:0 0 16px;cursor:pointer}.check input{width:20px;height:20px;min-height:0;flex:none;margin:2px 0 0;accent-color:var(--button)}.check b,.check small{display:block}
 @media(min-width:701px){
   .run.mapped{display:grid;grid-template-columns:minmax(0,1fr) 250px;column-gap:24px;align-content:start}
-  .mapped>*{grid-column:1}.mapped>.track{grid-area:1/2/4/3;align-self:start}.mapped>.note{grid-column:1/-1}
+  .mapped>*{grid-column:1}.mapped>.track{grid-area:1/2/4/3;align-self:start}.mapped>.note,.mapped>.reactions{grid-column:1/-1}
   .mapped .metrics{display:grid;grid-template-columns:repeat(3,auto);justify-content:start}.mapped .metrics>div:nth-child(3n+1){padding-left:0;border:0}
 }
+.reactions{display:flex;gap:10px;margin:16px 0 -10px;padding-top:6px;border-top:1px solid var(--line)}
+.reactions button{min-width:44px;min-height:44px;gap:9px;padding:0 10px;color:#4e5b68;border-radius:10px}.reactions button:first-child{margin-left:-10px}
+.reactions button:hover{background:var(--soft)}.reactions button:disabled{background:none}.reactions span{min-width:1ch;text-align:left}
+.reactions .liked{color:var(--action)}.reactions .liked .ico,.likedby .ico{fill:var(--orange);stroke:var(--orange)}
+.talkinfo{margin:-12px 0 16px}.likedby{display:flex;gap:9px;font-size:.92rem;margin:0 0 14px}.likedby .ico{margin-top:1px}
+.comments{display:grid;gap:14px}.comments li{display:flex;gap:11px;align-items:flex-start}.comments li>div{flex:1;min-width:0}.comments b{font-size:.93rem}
+.comments p{margin:2px 0 0;white-space:pre-line;overflow-wrap:anywhere}.comments .avatar{width:34px;height:34px;font-size:.85rem}.comments .iconbtn{margin:-8px -8px 0 0}.comments .iconbtn .ico{width:17px}
+#commentForm{margin-top:20px}
 .roster{padding:4px 20px}.roster>li{min-height:62px;font-size:.9rem}.roster>li>b{white-space:nowrap}.roster>li+li{border-top:1px solid var(--line)}
 .roster .avatar,.progress .avatar{width:34px;height:34px;font-size:.85rem}.roster .person b{font-size:.91rem}
 
