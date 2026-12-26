@@ -275,7 +275,7 @@ export function dateInText(text, now) {
 const linesOf = text => text.split(/\r?\n/).map((t, i) => ({ text: t, x0: 0, x1: t.length * 10, y0: i * 30, y1: i * 30 + 20 })).filter(l => l.text.trim());
 
 // Eine Uhrzeit steht direkt hinter oder vor dem Datum: „25. Dezember 2026 · 17:08“, aber nicht „heute 3 km in 18:00“
-const AFTER_DATE = new RegExp(`(?:20\\d\\d|\\d{1,2}\\.\\d{1,2}\\.(?:\\d\\d)?|(?<![a-zäöü])(?:heute|gestern|today|yesterday|${MONTHS.join('|')})\\.?)[\\s,·•+|–-]*$`, 'i');
+const AFTER_DATE = new RegExp(`(?:20\\d\\d|\\d{1,2}\\.\\d{1,2}\\.(?:\\d\\d)?|(?<![a-zäöü])(?:heute|gestern|today|yesterday|${MONTHS.join('|')})\\.?)[\\s,·•+|@–-]*$`, 'i');
 const BEFORE_DATE = /^\s*[,·•+|–-]\s*(?:[a-z]+\.?,?\s*)?\d{1,2}\./i;
 
 // Alle Zeitangaben einer Zeile als { at, end, secs, kind }; kind 'pace' oder 'clock', wenn eindeutig
@@ -294,6 +294,9 @@ function timesIn(text) {
   for (const m of text.matchAll(/(?<![\d:.,])(\d{1,3})\s*(?:minuten|minutes|min\.?)(?!\s*\/|[a-z])/gi)) push(m, m[1] * 60);
   return out;
 }
+
+// Garmin teilt nur einen Link ohne Werte. Seine Nummer ist aber dieselbe Kennung wie beim Garmin-Abruf.
+export const garminLink = text => { const id = String(text || '').match(/connect\.garmin\.com\/\S*?activity\/(\d{5,})/i)?.[1]; return id ? 'garmin:' + id : null; };
 
 // input: Text oder Liste aus { text, x0, y0, x1, y1 } · height: Bildhöhe, um die Uhrzeit am oberen Rand zu übergehen
 // Ergebnis: { km, duration, date, checked } mit null für alles, was nicht gefunden wurde

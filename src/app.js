@@ -1,6 +1,6 @@
 import config from '../firebase-config.js';
 import { createStore, trialData, markTrialMoved } from './store.js';
-import { readFile, runFromText, sha256 } from './importer.js';
+import { readFile, runFromText, garminLink, sha256 } from './importer.js';
 import { readScreenshot } from './screenshot.js';
 import { takeShared } from './share.js';
 import * as garmin from './garmin.js';
@@ -11,7 +11,7 @@ import {
   shortClock, weekRange, runTitle, initials, weekSummary, challengePhase,
   GOALS, LEVELS, SESSIONS, createPlan, planSummary, planWeeks, nextSession, editSession, suggestStart,
   RACES, cleanRace, parseDistances, raceLabel, byRaceDay, nextRace, raceCountdown, goalFor, raceResults, raceCalendar, trackPaths, withoutTrack, trialRest,
-  typedDuration, typedSeconds, likelyTwin, authMessage
+  typedDuration, typedSeconds, likelyTwin, knownRun, authMessage
 } from './model.js';
 
 const $ = s => document.querySelector(s);
@@ -260,7 +260,7 @@ function manualDialog(shot) {
     <button class="primary">Lauf speichern</button></form>
     <div class="dialogfoot"><button class="link" id="appHelp">So kommst du an Läufe aus deiner Lauf-App</button></div>`);
   const form = $('#runForm'), box = $('#shotState');
-  let hash = null, job = 0;
+  let hash = null, link = null, job = 0; // link: Garmin-Kennung aus geteiltem Text, gilt auch für den danach gewählten Screenshot
   const pick = (input, fn) => {
     input.onchange = () => { const chosen = input.files[0]; input.value = ''; if (chosen) fn(chosen); };
     input.parentElement.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } };
@@ -276,8 +276,14 @@ function manualDialog(shot) {
   };
   const recognize = async ({ file, text }) => {
     const mine = ++job, current = () => mine === job && box.isConnected;
-    hash = null;
+    link = garminLink(text) || link;
+    hash = link;
     try {
+      const known = link && (await state.store.runsByHash([link])).find(isMine);
+      if (known) {
+        box.innerHTML = `<div class="shot"><p><b>Diesen Lauf hast du schon.</b> ${fmtDate(known.date)}, ${km(known.km)} km.</p></div>`;
+        return;
+      }
       let found = text ? runFromText(text) : null;
       if (file) {
         const url = URL.createObjectURL(file);
@@ -287,13 +293,13 @@ function manualDialog(shot) {
           readScreenshot(file, message => { if (current()) $('#shotText').textContent = message; }), file.arrayBuffer().then(sha256)
         ]);
         if (!current()) return;
-        hash = mark;
+        hash = link || mark; // mit Garmin-Kennung erkennt ein späterer Abruf den Lauf wieder
         // Text der Lauf-App ist verlässlicher als das Bild, das Bild ergänzt, was darin fehlt
         found = { km: found?.km ?? seen.km, duration: found?.duration ?? seen.duration, date: found?.date ?? seen.date, checked: seen.checked };
       } else box.innerHTML = '<div class="shot"><p id="shotText"></p></div>';
       const out = $('#shotText');
       if (!found.km && !found.duration) {
-        out.innerHTML = `<b>Keine Laufwerte gefunden.</b> ${file ? 'Am besten klappt die Seite deiner Lauf-App, auf der Distanz und Zeit zusammen stehen.' : 'Teile am besten einen Screenshot, auf dem Distanz und Zeit stehen.'} Oder trag den Lauf hier von Hand ein.`;
+        out.innerHTML = `<b>Keine Laufwerte gefunden.</b> ${link && !file ? 'Der Link von Garmin verrät keine Werte. Mach in Garmin Connect einen Screenshot vom Lauf und wähl ihn oben aus.' : file ? 'Am besten klappt die Seite deiner Lauf-App, auf der Distanz und Zeit zusammen stehen.' : 'Teile am besten einen Screenshot, auf dem Distanz und Zeit stehen.'} Oder trag den Lauf hier von Hand ein.`;
         return;
       }
       // Auch Fehlendes zurücksetzen, sonst blieben Werte vom vorigen Screenshot stehen
@@ -404,14 +410,14 @@ async function previewImport(runs, skipped, title, onDone = () => {}) {
     hashes.length ? state.store.runsByHash(hashes) : []
   ]);
   const mine = [...between, ...byHash, ...state.runs].filter(isMine);
-  const fresh = runs.filter(r => !mine.some(m => sameActivity(m, r) || (!r.start && m.date === r.date && Math.abs(m.km - r.km) < 0.05)));
+  const fresh = runs.filter(r => !knownRun(r, mine));
   const dupes = runs.length - fresh.length;
   // Vorhandene Läufe ohne Strecke, für die diese Quelle eine liefern kann
   const canTrack = r => !!r.track || (r.source === 'Garmin' && r.gps !== false);
   const missing = runs.filter(r => !fresh.includes(r) && canTrack(r))
-    .map(r => ({ from: r, run: mine.find(m => sameActivity(m, r)) })).filter(x => x.run && x.run.track == null);
+    .map(r => ({ from: r, run: knownRun(r, mine) })).filter(x => x.run && x.run.track == null);
   // Läufe ohne GPS (Laufband) einmal abhaken, damit sie nicht immer wieder als fehlend gelten
-  const indoor = runs.filter(r => !fresh.includes(r) && r.gps === false).map(r => mine.find(m => sameActivity(m, r))).filter(m => m && m.track == null);
+  const indoor = runs.filter(r => !fresh.includes(r) && r.gps === false).map(r => knownRun(r, mine)).filter(m => m && m.track == null);
   if (indoor.length) {
     const marks = await trackSource(false, 0, () => {});
     for (const m of indoor) await marks.save(m, '');

@@ -228,6 +228,10 @@ export function sameActivity(a, b) {
 // Schon vorhandener Lauf, der dieselbe Runde sein dürfte: gleicher Screenshot oder gleicher Tag mit fast gleicher Distanz
 export const likelyTwin = (run, mine) => mine.find(m => (run.hash && m.hash === run.hash) || (m.date === run.date && Math.abs(m.km - run.km) <= Math.max(0.05, run.km * 0.03)));
 
+// Vorhandener Lauf zu einem importierten. Fehlt einem von beiden die Startzeit (von Hand, Screenshot, CSV), zählen Tag und Distanz
+export const knownRun = (run, mine) => mine.find(m => sameActivity(m, run))
+  || mine.find(m => (!run.start || !m.start) && m.date === run.date && Math.abs(m.km - run.km) < 0.05);
+
 // Eigene, aus GPS-Quellen stammende Läufe, denen noch die Strecke fehlt ('' heißt: bewusst ohne)
 export const withoutTrack = runs => runs.filter(r => r.source === 'Garmin' && r.track == null);
 
