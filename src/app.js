@@ -260,6 +260,7 @@ function manualDialog(shot) {
     <button class="primary">Lauf speichern</button></form>
     <div class="dialogfoot"><button class="link" id="appHelp">So kommst du an Läufe aus deiner Lauf-App</button></div>`);
   const form = $('#runForm'), box = $('#shotState');
+  let doubt = ''; // Grund, warum es kein Lauf sein könnte (Radfahrt)
   let hash = null, link = null, job = 0; // link: Garmin-Kennung aus geteiltem Text, gilt auch für den danach gewählten Screenshot
   const pick = (input, fn) => {
     input.onchange = () => { const chosen = input.files[0]; input.value = ''; if (chosen) fn(chosen); };
@@ -276,7 +277,7 @@ function manualDialog(shot) {
   };
   const recognize = async ({ file, text }) => {
     const mine = ++job, current = () => mine === job && box.isConnected;
-    link = garminLink(text) || link;
+    link = garminLink(text) || link; doubt = '';
     hash = link;
     try {
       const known = link && (await state.store.runsByHash([link])).find(isMine);
@@ -295,11 +296,11 @@ function manualDialog(shot) {
         if (!current()) return;
         hash = link || mark; // mit Garmin-Kennung erkennt ein späterer Abruf den Lauf wieder
         // Text der Lauf-App ist verlässlicher als das Bild, das Bild ergänzt, was darin fehlt
-        found = { km: found?.km ?? seen.km, duration: found?.duration ?? seen.duration, date: found?.date ?? seen.date, checked: seen.checked };
+        found = { km: found?.km ?? seen.km, duration: found?.duration ?? seen.duration, date: found?.date ?? seen.date, sport: found?.sport || seen.sport, speed: found?.speed || seen.speed };
       } else box.innerHTML = '<div class="shot"><p id="shotText"></p></div>';
       const out = $('#shotText');
       if (!found.km && !found.duration) {
-        out.innerHTML = `<b>Keine Laufwerte gefunden.</b> ${link && !file ? 'Der Link von Garmin verrät keine Werte. Mach in Garmin Connect einen Screenshot vom Lauf und wähl ihn oben aus.' : file ? 'Am besten klappt die Seite deiner Lauf-App, auf der Distanz und Zeit zusammen stehen.' : 'Teile am besten einen Screenshot, auf dem Distanz und Zeit stehen.'} Oder trag den Lauf hier von Hand ein.`;
+        out.innerHTML = `<b>Keine Laufwerte gefunden.</b> ${link && !file ? 'Der Link von Garmin verrät keine Werte. Mach in Garmin Connect einen Screenshot vom Lauf und wähl ihn oben aus.' : /https?:\/\//.test(text) && !file ? 'Der Link allein verrät der App keine Werte. Mach einen Screenshot vom Lauf und wähl ihn oben aus.' : file ? 'Am besten klappt die Seite deiner Lauf-App, auf der Distanz und Zeit zusammen stehen.' : 'Teile am besten einen Screenshot, auf dem Distanz und Zeit stehen.'} Oder trag den Lauf hier von Hand ein.`;
         return;
       }
       // Auch Fehlendes zurücksetzen, sonst blieben Werte vom vorigen Screenshot stehen
@@ -307,8 +308,10 @@ function manualDialog(shot) {
       form.duration.value = found.duration ? shortClock(found.duration) : '';
       form.date.value = found.date || today();
       update();
+      doubt = found.sport ? `Hier steht „${found.sport}“.` : found.speed ? `Hier stehen ${km(found.speed)} km/h, das ist für einen Lauf sehr schnell.` : '';
       const open = [!found.km && 'die Distanz', !found.duration && 'die Dauer'].filter(Boolean);
       out.innerHTML = `<b>${open.length ? `Fast fertig, ${open[0]} fehlt noch.` : 'Erkannt. Passt alles?'}</b> ${found.date ? `Datum: ${fmtDate(found.date, { weekday: 'long', day: 'numeric', month: 'long' })}.` : 'Ein Datum war nicht zu sehen, deshalb steht unten heute.'}`;
+      if (doubt) box.insertAdjacentHTML('beforeend', `<p class="warn"><b>War das wirklich ein Lauf?</b> ${esc(doubt)} Laufrudel zählt nur Läufe.</p>`);
       if (open.length) form[found.km ? 'duration' : 'km'].focus();
     } catch (e) {
       console.error(e);
@@ -328,6 +331,7 @@ function manualDialog(shot) {
     guarded(async () => {
       const f = new FormData(form), button = form.querySelector('.primary');
       const run = cleanRun({ date: f.get('date'), km: String(f.get('km')).trim().replace(',', '.'), duration: typedSeconds(f.get('duration')), note: String(f.get('note')).trim(), hash, source: 'manuell' });
+      if (doubt && !confirm(`${doubt} Trotzdem als Lauf eintragen?`)) return;
       button.disabled = true;
       try {
         const known = [...await state.store.runsBetween(run.date, run.date), ...(hash ? await state.store.runsByHash([hash]) : [])].filter(isMine);
@@ -353,6 +357,7 @@ function appHelpDialog() {
     <details class="helper"><summary>Strava</summary><p>Geht nur auf der Webseite, nicht in der App. Auf strava.com anmelden, den Lauf öffnen, auf die drei Punkte tippen und „GPX exportieren“ wählen.</p></details>
     <details class="helper"><summary>Garmin Connect</summary><p>Auf connect.garmin.com unter „Aktivitäten“ den Lauf öffnen, oben rechts auf das Zahnrad klicken und den Datei-Export wählen. Die ZIP-Datei kannst du hier direkt auswählen.</p></details>
     <details class="helper"><summary>Polar Flow</summary><p>Auf flow.polar.com im Tagebuch die Einheit öffnen, oben rechts auf „Exportieren“ und dann FIT, TCX oder GPX wählen.</p></details>
+    <details class="helper"><summary>Komoot</summary><p>In der App oder auf komoot.com in deinem Profil den aufgezeichneten Lauf öffnen und die GPX-Datei herunterladen. Die Region, in der er beginnt, muss bei dir freigeschaltet sein.</p></details>
     <details class="helper"><summary>adidas Running, Nike Run Club, Samsung Health, Apple Fitness</summary><p>Hier gibt es keinen verlässlichen Export für einzelne Läufe. Nimm einen Screenshot.</p></details>
     <p>Danach hier auf „Lauf eintragen“ und „Datei“ gehen. FIT, TCX, GPX, CSV und ZIP funktionieren.</p>
     <div class="actions"><button class="primary" id="helpBack">Lauf eintragen</button></div>`);
