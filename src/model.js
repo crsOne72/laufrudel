@@ -59,7 +59,8 @@ export function weekRange(start) {
 
 // ---------- Läufe ----------
 export const SOURCES = ['manuell', 'FIT', 'TCX', 'GPX', 'CSV', 'Garmin'];
-const RUN_KEYS = ['id', 'owner', 'date', 'start', 'km', 'duration', 'hr', 'up', 'source', 'hash', 'note', 'created', 'edited', 'track'];
+const RUN_KEYS = ['id', 'owner', 'date', 'start', 'km', 'duration', 'hr', 'up', 'source', 'hash', 'note', 'created', 'edited', 'track', 'title'];
+const oneLine = (text, max) => String(text).trim().replace(/\s+/g, ' ').slice(0, max).trim();
 
 // Prüft und bereinigt einen Lauf, bevor er gespeichert wird.
 export function cleanRun(input) {
@@ -76,6 +77,7 @@ export function cleanRun(input) {
   for (const k of ['hr', 'up']) if (r[k] != null) { r[k] = Math.round(Number(r[k])); if (!Number.isFinite(r[k])) delete r[k]; }
   if (!SOURCES.includes(r.source)) r.source = 'manuell';
   if (r.note != null) r.note = String(r.note).slice(0, 500);
+  if (r.title != null && !(r.title = oneLine(r.title, 80))) delete r.title;
   if (r.start != null && Number.isNaN(Date.parse(r.start))) delete r.start;
   if (r.edited != null && Number.isNaN(Date.parse(r.edited))) delete r.edited;
   // Leerer Text heißt „bewusst ohne Strecke“ und bleibt erhalten, damit sie nicht wieder angeboten wird
@@ -86,7 +88,7 @@ export function cleanRun(input) {
 
 // Felder, die man nachträglich korrigieren darf. Herkunft, Startzeit und Hash
 // bleiben erhalten, damit ein erneuter Import den Lauf weiter als Dublette erkennt.
-export const EDITABLE = ['date', 'km', 'duration', 'hr', 'up', 'note'];
+export const EDITABLE = ['date', 'km', 'duration', 'hr', 'up', 'note', 'title'];
 
 // Wendet eine Korrektur auf einen gespeicherten Lauf an. Leere Felder werden entfernt.
 // Gibt null zurück, wenn sich nichts geändert hat.
@@ -94,7 +96,10 @@ export function editRun(original, input, now = new Date().toISOString()) {
   const merged = { ...original };
   for (const k of EDITABLE) if (k in input) merged[k] = input[k];
   const before = cleanRun(original), after = cleanRun({ ...merged, edited: undefined });
-  if (EDITABLE.every(k => before[k] === after[k])) return null;
+  const changed = EDITABLE.filter(k => before[k] !== after[k]);
+  if (!changed.length) return null;
+  // Ein neuer Titel ist keine Korrektur, der Lauf gilt dadurch nicht als „bearbeitet“
+  if (changed.every(k => k === 'title')) return original.edited ? { ...after, edited: original.edited } : after;
   return { ...after, edited: now };
 }
 
@@ -251,9 +256,10 @@ export function trialRest(trial, { runs, challenges, races, plan }) {
 
 export const byNewest = (a, b) => (b.date + (b.start || '')).localeCompare(a.date + (a.start || ''));
 
-// Überschrift der Laufkarte. Titel werden nicht gespeichert, sondern aus Distanz, Startzeit
-// oder Wochentag abgeleitet. Wurde das Datum korrigiert, sagt die alte Startzeit nichts mehr aus.
+// Überschrift der Laufkarte: der eigene Titel, sonst aus Distanz, Startzeit oder Wochentag abgeleitet.
+// Wurde das Datum korrigiert, sagt die alte Startzeit nichts mehr aus.
 export function runTitle(run) {
+  if (run.title) return run.title;
   const matches = dist => run.km >= dist * 0.995 && run.km <= dist * 1.05;
   if (matches(42.195)) return 'Marathon';
   if (matches(HM_KM)) return 'Halbmarathon';
@@ -261,6 +267,30 @@ export function runTitle(run) {
   if (!start || Number.isNaN(+start) || iso(start) !== run.date) return fmtDate(run.date, { weekday: 'long' }) + 'slauf';
   const h = start.getHours();
   return h < 5 || h >= 22 ? 'Nachtlauf' : h < 11 ? 'Morgenlauf' : h < 14 ? 'Mittagslauf' : h < 18 ? 'Nachmittagslauf' : 'Abendlauf';
+}
+
+// ---------- Reaktionen ----------
+export const COMMENT_MAX = 500; // Zeichen, muss zu firestore.rules passen
+export function cleanComment(text) {
+  const t = String(text ?? '').trim().replace(/\n{3,}/g, '\n\n');
+  if (!t) throw Error('Schreib erst einen Kommentar.');
+  if (t.length > COMMENT_MAX) throw Error(`Ein Kommentar darf höchstens ${COMMENT_MAX} Zeichen haben.`);
+  return t;
+}
+
+// Likes und Kommentare nach Lauf sortiert, älteste zuerst. Auch Läufe ohne Reaktion bekommen einen Eintrag.
+export function groupReactions(ids, { likes, comments }) {
+  const out = new Map(ids.map(id => [id, { likes: [], comments: [] }])), oldest = (a, b) => a.created.localeCompare(b.created);
+  for (const l of [...likes].sort(oldest)) out.get(l.run)?.likes.push(l.owner);
+  for (const c of [...comments].sort(oldest)) out.get(c.run)?.comments.push(c);
+  return out;
+}
+
+// "Gefällt dir, Lena und Malik"
+export function likedBy(owners, me, nameOf) {
+  if (!owners.length) return '';
+  const names = owners.filter(uid => uid !== me).map(nameOf);
+  return 'Gefällt ' + new Intl.ListFormat('de').format(owners.includes(me) ? ['dir', ...names] : names);
 }
 
 // Kürzel für das runde Namensschild: "Lena" → "L", "Max Muster" → "MM"

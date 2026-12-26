@@ -47,13 +47,13 @@ service cloud.firestore {
     }
 
     function validRun(d) {
-      return d.keys().hasOnly(['owner', 'date', 'start', 'km', 'duration', 'hr', 'up', 'source', 'hash', 'note', 'created', 'edited', 'track'])
+      return d.keys().hasOnly(['owner', 'date', 'start', 'km', 'duration', 'hr', 'up', 'source', 'hash', 'note', 'created', 'edited', 'track', 'title'])
         && d.owner == request.auth.uid
         && isoDate(d.date)
         && d.km is number && d.km > 0 && d.km < 500
         && d.source in ['manuell', 'FIT', 'TCX', 'GPX', 'CSV', 'Garmin']
         && optNumber(d, 'duration') && optNumber(d, 'hr') && optNumber(d, 'up')
-        && optString(d, 'start', 40) && optString(d, 'hash', 64) && optString(d, 'note', 500) && optString(d, 'edited', 40) && optString(d, 'track', 1500)
+        && optString(d, 'start', 40) && optString(d, 'hash', 64) && optString(d, 'note', 500) && optString(d, 'edited', 40) && optString(d, 'track', 1500) && optString(d, 'title', 80)
         && d.created is string;
     }
     match /runs/{id} {
@@ -63,6 +63,31 @@ service cloud.firestore {
       allow update: if member() && resource.data.owner == request.auth.uid && validRun(request.resource.data)
         && request.resource.data.created == resource.data.created;
       allow delete: if member() && resource.data.owner == request.auth.uid;
+    }
+
+    // Reaktionen auf Läufe: jeder schreibt nur im eigenen Namen. Löschen darf auch, wem der Lauf gehört.
+    function validReaction(d) {
+      return d.owner == request.auth.uid && d.created is string && d.created.size() <= 40
+        && d.run is string && exists(/databases/$(database)/documents/runs/$(d.run));
+    }
+    function mayRemoveReaction() {
+      return resource.data.owner == request.auth.uid
+        || get(/databases/$(database)/documents/runs/$(resource.data.run)).data.owner == request.auth.uid;
+    }
+    // Ein Like pro Person und Lauf, deshalb steckt beides in der Dokument-ID
+    match /likes/{id} {
+      allow read: if member();
+      allow create, update: if member() && request.resource.data.keys().hasOnly(['run', 'owner', 'created'])
+        && validReaction(request.resource.data) && id == request.resource.data.run + '_' + request.auth.uid;
+      allow delete: if member() && mayRemoveReaction();
+    }
+    match /comments/{id} {
+      allow read: if member();
+      allow create: if member() && request.resource.data.keys().hasOnly(['run', 'owner', 'text', 'created'])
+        && validReaction(request.resource.data)
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 500;
+      allow delete: if member() && mayRemoveReaction();
     }
 
     function validChallenge(d) {
