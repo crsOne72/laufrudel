@@ -1,19 +1,41 @@
 rules_version = '2';
 // Laufrudel – geschlossener Kreis. Zugang hat nur, wessen UID als Dokument
 // in allowedUsers existiert (anlegen = freischalten, löschen = Zugang entziehen).
+// Steht dort `admin: true` (nur in der Konsole setzbar), darf diese Person in der App freischalten.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
     function member() {
       return signedIn() && exists(/databases/$(database)/documents/allowedUsers/$(request.auth.uid));
     }
+    function admin() {
+      return signedIn() && get(/databases/$(database)/documents/allowedUsers/$(request.auth.uid)).data.get('admin', false) == true;
+    }
     function isoDate(s) { return s is string && s.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); }
     function optNumber(d, k) { return !(k in d) || d[k] is number; }
     function optString(d, k, max) { return !(k in d) || (d[k] is string && d[k].size() <= max); }
 
-    // Nur lesbar für die eigene UID (die App prüft so die Freischaltung). Schreiben nur in der Konsole.
+    // Lesbar nur für die eigene UID (die App prüft so die Freischaltung). Admins schalten neue Leute frei,
+    // können aber keine weiteren Admins ernennen. Ändern und entziehen geht nur in der Konsole.
     match /allowedUsers/{uid} {
-      allow read: if signedIn() && request.auth.uid == uid;
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow create: if admin()
+        && request.resource.data.keys().hasOnly(['enabled', 'name', 'added'])
+        && request.resource.data.enabled == true
+        && optString(request.resource.data, 'name', 40) && optString(request.resource.data, 'added', 40);
+    }
+
+    // Beitrittsanfragen: jedes angemeldete Konto höchstens eine, sichtbar nur für es selbst und Admins.
+    match /requests/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || admin());
+      allow list: if admin();
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'email', 'created'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.created is string && request.resource.data.created.size() <= 40;
+      allow delete: if signedIn() && (request.auth.uid == uid || admin());
     }
 
     match /profiles/{uid} {

@@ -26,6 +26,15 @@ export function seconds(t) {
   return t.split(':').map(Number).reduce((a, b) => a * 60 + b, 0);
 }
 
+// Eingabe am Handy ohne Doppelpunkt: Ziffern füllen sich von hinten auf ("5230" → "52:30", "15230" → "1:52:30")
+export function typedDuration(text) {
+  const d = String(text ?? '').replace(/\D/g, '').slice(0, 6);
+  return d.replace(/(\d\d)(\d\d)$/, ':$1:$2').replace(/^:/, '').replace(/^(\d)(\d\d)$/, '$1:$2');
+}
+// Fertige Eingabe in Sekunden. Selbst gesetzte Doppelpunkte gelten ("100:00" sind 100 Minuten),
+// ein oder zwei Ziffern sind ganze Minuten ("45" → 45:00).
+export const typedSeconds = text => { const t = String(text ?? '').includes(':') ? String(text).trim() : typedDuration(text); return seconds(/^\d{1,2}$/.test(t) ? t + ':00' : t); };
+
 // Pace in min/km als "m:ss"
 export function pace(run) {
   if (!run?.duration || !(run.km > 0)) return '—';
@@ -215,6 +224,13 @@ export function sameActivity(a, b) {
   if (a.hash && a.hash === b.hash) return true;
   return !!(a.start && b.start && Math.abs(Date.parse(a.start) - Date.parse(b.start)) < 2000 && Math.abs(a.km - b.km) < 0.12);
 }
+
+// Schon vorhandener Lauf, der dieselbe Runde sein dürfte: gleicher Screenshot oder gleicher Tag mit fast gleicher Distanz
+export const likelyTwin = (run, mine) => mine.find(m => (run.hash && m.hash === run.hash) || (m.date === run.date && Math.abs(m.km - run.km) <= Math.max(0.05, run.km * 0.03)));
+
+// Vorhandener Lauf zu einem importierten. Fehlt einem von beiden die Startzeit (von Hand, Screenshot, CSV), zählen Tag und Distanz
+export const knownRun = (run, mine) => mine.find(m => sameActivity(m, run))
+  || mine.find(m => (!run.start || !m.start) && m.date === run.date && Math.abs(m.km - run.km) < 0.05);
 
 // Eigene, aus GPS-Quellen stammende Läufe, denen noch die Strecke fehlt ('' heißt: bewusst ohne)
 export const withoutTrack = runs => runs.filter(r => r.source === 'Garmin' && r.track == null);
@@ -688,3 +704,20 @@ export function raceCalendar(races, uid, now = new Date()) {
   return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Laufrudel//Rennkalender//DE', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
     ...(races.some(r => r.time) ? BERLIN : []), ...events, 'END:VCALENDAR', ''].map(icsFold).join('\r\n');
 }
+
+// ---------- Anmeldung ----------
+// Verständliche Texte zu den Fehlercodes von Firebase; undefined, wenn nichts Passendes bekannt ist
+export const authMessage = code => ({
+  'auth/invalid-credential': 'E-Mail oder Passwort stimmt nicht. Prüf die Adresse auf Tippfehler oder setz dein Passwort zurück.',
+  'auth/wrong-password': 'E-Mail oder Passwort stimmt nicht. Prüf die Adresse auf Tippfehler oder setz dein Passwort zurück.',
+  'auth/user-not-found': 'E-Mail oder Passwort stimmt nicht. Prüf die Adresse auf Tippfehler oder setz dein Passwort zurück.',
+  'auth/invalid-email': 'Diese E-Mail-Adresse ist nicht vollständig.',
+  'auth/email-already-in-use': 'Zu dieser E-Mail gibt es schon ein Konto. Melde dich an oder setz dein Passwort zurück.',
+  'auth/weak-password': 'Das Passwort ist zu kurz. Bitte mindestens 6 Zeichen.',
+  'auth/password-does-not-meet-requirements': 'Das Passwort ist zu einfach. Nimm ein längeres mit Ziffern und Großbuchstaben.',
+  'auth/too-many-requests': 'Zu viele Versuche. Warte ein paar Minuten oder setz dein Passwort zurück.',
+  'auth/network-request-failed': 'Keine Verbindung. Bist du online?',
+  'auth/user-disabled': 'Dieses Konto ist gesperrt.',
+  'auth/operation-not-allowed': 'Neue Konten sind in Firebase gerade abgeschaltet.',
+  'auth/admin-restricted-operation': 'Neue Konten sind in Firebase gerade abgeschaltet.'
+})[code];

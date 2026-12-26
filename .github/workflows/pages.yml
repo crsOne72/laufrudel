@@ -28,7 +28,7 @@ jobs:
           FIREBASE_WEB_CONFIG: ${{ vars.FIREBASE_WEB_CONFIG || secrets.FIREBASE_WEB_CONFIG }}
         run: |
           mkdir -p public/src
-          cp index.html style.css firebase-config.js public/
+          cp index.html style.css firebase-config.js manifest.webmanifest sw.js public/
           cp src/*.js public/src/
           cp -r assets public/
           mkdir -p public/tools && cp tools/garmin-helfer.py public/tools/
@@ -36,6 +36,7 @@ jobs:
           mkdir public/fit-sdk
           tar -xzf "$RUNNER_TEMP/garmin-fitsdk-21.217.0.tgz" --strip-components=1 -C public/fit-sdk
           sed -i 's|https://cdn.jsdelivr.net/npm/@garmin/fitsdk@21.217.0|../fit-sdk|g' public/src/importer.js
+          node tools/ocr-dateien.mjs "$RUNNER_TEMP" public
           node tests/fit-smoke.mjs
           node tools/firebase-config.mjs public/firebase-config.js
       - uses: actions/configure-pages@v5

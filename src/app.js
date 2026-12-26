@@ -1,6 +1,8 @@
 import config from '../firebase-config.js';
 import { createStore, trialData, markTrialMoved } from './store.js';
-import { readFile } from './importer.js';
+import { readFile, runFromText, garminLink, sha256 } from './importer.js';
+import { readScreenshot } from './screenshot.js';
+import { takeShared } from './share.js';
 import * as garmin from './garmin.js';
 import {
   cleanRun, editRun, cleanChallenge, sameActivity, byNewest, progress, hmSeries, monday,
@@ -8,7 +10,8 @@ import {
   weeklyVolume, monthlyVolume, paceTrend, bestTimes, bestPaces, peaks, dateOf,
   shortClock, weekRange, runTitle, initials, weekSummary, challengePhase,
   GOALS, LEVELS, SESSIONS, createPlan, planSummary, planWeeks, nextSession, editSession, suggestStart,
-  RACES, cleanRace, parseDistances, raceLabel, byRaceDay, nextRace, raceCountdown, goalFor, raceResults, raceCalendar, trackPaths, withoutTrack, trialRest
+  RACES, cleanRace, parseDistances, raceLabel, byRaceDay, nextRace, raceCountdown, goalFor, raceResults, raceCalendar, trackPaths, withoutTrack, trialRest,
+  typedDuration, typedSeconds, likelyTwin, knownRun, authMessage
 } from './model.js';
 
 const $ = s => document.querySelector(s);
@@ -19,8 +22,9 @@ const app = $('#app'), modal = $('#modal');
 // weekRuns: Läufe aller Mitglieder in dieser und den vier Wochen davor (Wochenübersicht, Rudel)
 // plan: eigener Trainingsplan · planRuns: eigene Läufe seit Planbeginn · planBlocked: Regeln noch ohne `plans`
 // races: Rennkalender des Rudels · racesBlocked: Regeln noch ohne `races`
+// admin: darf freischalten · requests: offene Beitrittsanfragen (nur für Admins)
 // myRuns: alle eigenen Läufe für die Analytik, erst beim Öffnen geladen (null = noch nicht)
-const state = { store: null, user: null, allowed: false, profiles: {}, runs: [], challengeRuns: [], weekRuns: [], challenges: [], myRuns: null, plan: null, planRuns: [], planBlocked: false, races: [], racesBlocked: false };
+const state = { store: null, user: null, allowed: false, profiles: {}, runs: [], challengeRuns: [], weekRuns: [], challenges: [], myRuns: null, plan: null, planRuns: [], planBlocked: false, races: [], racesBlocked: false, admin: false, requests: [] };
 const PAGE = 10;
 const feed = { owner: 'all', limit: PAGE };
 const nameOf = uid => state.profiles[uid]?.name || 'Unbekannt';
@@ -34,13 +38,14 @@ function notice(text, bad = false) {
   clearTimeout(notice.t); notice.t = setTimeout(() => n.hidePopover(), 4000);
 }
 async function guarded(fn) {
-  try { await fn(); } catch (e) { console.error(e); notice(e.message || String(e), true); }
+  try { await fn(); } catch (e) { console.error(e); notice(authMessage(e.code) || e.message || String(e), true); }
 }
 function openModal(title, html) { $('#modalTitle').textContent = title; $('#body').innerHTML = html; if (!modal.open) modal.showModal(); modal.scrollTop = 0; }
 const closeModal = () => modal.close();
 
 // ---------- Bausteine ----------
 const ICONS = {
+  image: 'M3 5H21V19H3ZM3 16 9 11 13 15 16 12 21 16M15.5 9V9.1', file: 'M6 3H14L19 8V21H6ZM14 3V8H19', share: 'M12 15V3M8 7 12 3 16 7M5 12V21H19V12',
   trophy: 'M7 3H17V9C17 17 7 17 7 9ZM7 5H3V7Q3 12 8 12M17 5H21V7Q21 12 16 12M12 15V20M7 21H17',
   plus: 'M12 5V19M5 12H19', down: 'm6 9 6 6 6-6', pulse: 'M2 12H7L10 3L14 21L17 12H22',
   filter: 'M3 7H8M12 7H21M3 17H13M17 17H21M8 5H12V9H8ZM13 15H17V19H13Z',
@@ -70,10 +75,17 @@ async function loadRaces() {
   Object.assign(state, { races: races.sort(byRaceDay), racesBlocked: blocked });
 }
 
+// Ohne die neuen Regeln gibt es keine Anfragen, der Rest läuft weiter
+async function loadRequests() {
+  let requests = [];
+  if (state.admin) try { requests = await state.store.requests(); } catch (e) { if (e.code !== 'permission-denied') throw e; }
+  state.requests = requests.sort((a, b) => a.created.localeCompare(b.created));
+}
+
 async function reload() {
   const week = monday(today());
   const [profiles, runs, challenges, weekRuns] = await Promise.all([
-    state.store.profiles(), state.store.runs(), state.store.challenges(), state.store.runsBetween(add(week, -28), add(week, 6)), loadPlan(), loadRaces()
+    state.store.profiles(), state.store.runs(), state.store.challenges(), state.store.runsBetween(add(week, -28), add(week, 6)), loadPlan(), loadRaces(), loadRequests()
   ]);
   const span = challengeSpan(challenges);
   const challengeRuns = span ? await state.store.runsBetween(span.from, span.to) : [];
@@ -153,7 +165,7 @@ function viewFeed() {
   const open = state.challenges.filter(c => challengePhase(c).phase !== 'over').sort(byStart);
   const joined = open.filter(isIn), shown = (joined.length ? joined : open).slice(0, 2);
   const option = (value, label) => `<option value="${esc(value)}"${feed.owner === value ? ' selected' : ''}>${esc(label)}</option>`;
-  app.innerHTML = `${wrongBuild()}${trialHint()}${weekHero()}${upNext()}${garminReminder()}${trackHint()}
+  app.innerHTML = `${wrongBuild()}${requestHint()}${trialHint()}${installHint()}${weekHero()}${upNext()}${garminReminder()}${trackHint()}
     <div class="columns">
       <section class="col-challenges"><div class="sectionhead"><h2>${icon('trophy')}Challenges</h2><a class="more" href="#challenges">Alle ansehen</a></div>
         ${shown.length ? `<div class="chlist">${shown.map(challengeCard).join('')}</div>` : '<p class="panel empty">Gerade läuft keine Challenge.</p>'}</section>
@@ -161,13 +173,13 @@ function viewFeed() {
           ${garmin.settings()?.key ? `<button class="secondary sync" id="garminSync" aria-label="Von Garmin abrufen" title="Von Garmin abrufen">${icon('sync')}<span>Garmin abrufen</span></button>` : ''}
           <label class="filter">${icon('filter')}<select id="filter" aria-label="Läufe filtern">${option('all', 'Alle Läufe')}${option(state.user.uid, 'Meine Läufe')}${owners.map(uid => option(uid, nameOf(uid))).join('')}</select>${icon('down')}</label></div></div>
         ${runs.length ? `<ul class="feed">${runs.slice(0, feed.limit).map(runCard).join('')}</ul>`
-          : `<p class="panel empty">${state.runs.length ? 'Keine Läufe in dieser Auswahl.' : 'Noch keine Läufe. Trag deinen ersten Lauf ein oder importiere eine Garmin-Datei (FIT, TCX, GPX oder die Aktivitäten-CSV aus Garmin Connect).'}</p>`}
+          : `<p class="panel empty">${state.runs.length ? 'Keine Läufe in dieser Auswahl.' : 'Noch keine Läufe. Trag deinen ersten Lauf ein, von Hand, per Screenshot aus deiner Lauf-App oder als Datei.'}</p>`}
         ${runs.length > feed.limit ? '<button class="secondary wide" id="moreRuns">Weitere Läufe anzeigen</button>' : ''}</section>
       <section class="col-roster"><div class="sectionhead"><h2>${icon('people')}Dein Rudel</h2><small>Diese Woche</small></div>${roster()}</section>
     </div>`;
   if ($('#garminSync')) $('#garminSync').onclick = () => guarded(() => syncGarmin());
   if ($('#trackSync')) $('#trackSync').onclick = () => guarded(() => syncGarmin(missingRange()));
-  bindTrial();
+  bindTrial(); bindRequests(); bindInstall();
   $('#filter').onchange = e => { Object.assign(feed, { owner: e.target.value, limit: PAGE }); render(); $('#filter').focus(); };
   if ($('#moreRuns')) $('#moreRuns').onclick = () => {
     const first = feed.limit; feed.limit += PAGE * 2; render();
@@ -191,12 +203,13 @@ function editDialog(r) {
     <p class="muted">Quelle: ${esc(r.source)}${r.source !== 'manuell' ? ' – Herkunft und Startzeit bleiben für die Dublettenprüfung erhalten.' : ''}</p>
     <label>Datum<input type="date" name="date" value="${esc(r.date)}" required></label>
     <label>Distanz (km)<input name="km" inputmode="decimal" value="${esc(String(r.km).replace('.', ','))}" required></label>
-    <label>Dauer<input name="duration" value="${r.duration ? clock(r.duration) : ''}" placeholder="52:30 oder 1:52:30"></label>
+    <label>Dauer<input name="duration" inputmode="numeric" value="${r.duration ? shortClock(r.duration) : ''}" placeholder="52:30 oder 1:52:30"></label>
     <label>Ø Puls<input name="hr" inputmode="numeric" value="${esc(r.hr ?? '')}" placeholder="optional"></label>
     <label>Höhenmeter<input name="up" inputmode="numeric" value="${esc(r.up ?? '')}" placeholder="optional"></label>
     <label>Notiz<input name="note" maxlength="500" value="${esc(r.note ?? '')}" placeholder="optional"></label>
     ${r.track ? '<div class="trackrow"><span class="small">Das Rudel sieht die Strecke ohne Start und Ziel.</span><button type="button" class="link" id="trackRemove">Strecke entfernen</button></div>' : ''}
     <div class="actions"><button class="primary">Speichern</button><button type="button" class="danger" id="editDelete">Lauf löschen</button></div></form>`);
+  bindDuration($('#editForm').duration);
   $('#editDelete').onclick = () => guarded(() => deleteRun(r));
   if ($('#trackRemove')) $('#trackRemove').onclick = () => guarded(async () => {
     if (!confirm('Strecke von diesem Lauf entfernen? Der Lauf selbst bleibt erhalten.')) return;
@@ -206,37 +219,144 @@ function editDialog(r) {
     e.preventDefault();
     guarded(async () => {
       const f = new FormData(e.target), num = k => String(f.get(k)).trim().replace(',', '.');
-      const changed = editRun(r, { date: f.get('date'), km: num('km'), duration: seconds(String(f.get('duration')).trim()), hr: num('hr'), up: num('up'), note: String(f.get('note')).trim() });
+      const changed = editRun(r, { date: f.get('date'), km: num('km'), duration: typedSeconds(f.get('duration')), hr: num('hr'), up: num('up'), note: String(f.get('note')).trim() });
       if (!changed) { closeModal(); notice('Keine Änderung.'); return; }
       await state.store.saveRun(changed); closeModal(); notice('Lauf aktualisiert.'); await reload();
     });
   };
 }
 
-function manualDialog() {
-  openModal('Lauf eintragen', `<form id="runForm" class="form">
-    <label>Datum<input type="date" name="date" value="${today()}" required></label>
-    <label>Distanz (km)<input name="km" inputmode="decimal" placeholder="10,5" required></label>
-    <label>Dauer<input name="duration" placeholder="52:30 oder 1:52:30"></label>
-    <label>Notiz<input name="note" maxlength="500" placeholder="optional"></label>
+// Setzt die Doppelpunkte beim Tippen, weil die Zifferntastatur am Handy keine hat
+function bindDuration(input) {
+  let own = false; // wer selbst Doppelpunkte setzt oder einfügt, behält seine Schreibweise
+  input.addEventListener('input', e => {
+    if (!input.value) own = false;
+    else if (!own && (e.data === ':' || (e.inputType === 'insertFromPaste' && input.value.includes(':')))) {
+      own = true;
+      if (e.data === ':') input.value = input.value.replace(/\D/g, '') + ':';
+    }
+    if (!own && input.selectionStart === input.value.length) input.value = typedDuration(input.value);
+  });
+}
+
+// Handys kennen Endungen wie .fit oft nicht und würden die Dateien ausgrauen
+const touch = matchMedia('(pointer: coarse)').matches;
+const ACTIVITY_FILES = touch ? '' : ' accept=".fit,.tcx,.gpx,.csv,.zip"';
+
+// shot: { file, text } aus einem Screenshot oder von „Teilen“, füllt das Formular vor
+function manualDialog(shot) {
+  openModal('Lauf eintragen', `<div class="importers">
+      <label class="button secondary" tabindex="0">${icon('image')}Screenshot<input type="file" id="shot" accept="image/*" hidden></label>
+      <label class="button secondary" tabindex="0">${icon('file')}Datei<input type="file" id="file"${ACTIVITY_FILES} hidden></label>
+      ${garmin.settings()?.key ? `<button class="secondary" id="dialogSync">${icon('sync')}Garmin</button>` : ''}</div>
+    <div id="shotState" role="status"></div>
+    <form id="runForm" class="form">
+    <div class="pair"><label>Distanz (km)<input name="km" inputmode="decimal" placeholder="10,5" autocomplete="off" enterkeyhint="next" required></label>
+      <label>Dauer<input name="duration" inputmode="numeric" placeholder="52:30" autocomplete="off" enterkeyhint="done"></label></div>
+    <output class="small" id="livePace">Dauer ohne Doppelpunkt tippen, z. B. 5230.</output>
+    <fieldset><legend>Wann?</legend><div class="when"><button type="button" class="secondary" data-day="${today()}">Heute</button><button type="button" class="secondary" data-day="${add(today(), -1)}">Gestern</button>
+      <input type="date" name="date" value="${today()}" max="${today()}" aria-label="Datum" required></div></fieldset>
+    <label>Notiz<input name="note" maxlength="500" placeholder="optional" autocomplete="off"></label>
     <button class="primary">Lauf speichern</button></form>
-    <h3>Oder übernehmen</h3>
-    <div class="importers"><label class="button secondary" tabindex="0">Datei importieren<input type="file" id="file" accept=".fit,.tcx,.gpx,.csv" hidden></label>
-      ${garmin.settings()?.key ? '<button class="secondary" id="dialogSync">Von Garmin abrufen</button>' : '<a class="button secondary" id="garminSetup" href="#konto">Garmin einrichten</a>'}</div>
-    <p class="muted small">FIT, TCX, GPX oder die Aktivitäten-CSV aus Garmin Connect.</p>`);
-  const file = $('#file');
-  file.onchange = () => { const chosen = file.files[0]; file.value = ''; guarded(() => importDialog(chosen)); };
-  file.parentElement.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); file.click(); } };
+    <div class="dialogfoot"><button class="link" id="appHelp">So kommst du an Läufe aus deiner Lauf-App</button></div>`);
+  const form = $('#runForm'), box = $('#shotState');
+  let hash = null, link = null, job = 0; // link: Garmin-Kennung aus geteiltem Text, gilt auch für den danach gewählten Screenshot
+  const pick = (input, fn) => {
+    input.onchange = () => { const chosen = input.files[0]; input.value = ''; if (chosen) fn(chosen); };
+    input.parentElement.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } };
+  };
+  const update = () => {
+    form.querySelectorAll('[data-day]').forEach(b => b.setAttribute('aria-pressed', b.dataset.day === form.date.value));
+    const dist = Number(form.km.value.trim().replace(',', '.')), out = $('#livePace');
+    let secs = null; try { secs = typedSeconds(form.duration.value); } catch { /* noch nicht fertig getippt */ }
+    if (!(dist > 0) || !secs) { out.textContent = 'Dauer ohne Doppelpunkt tippen, z. B. 5230.'; out.classList.remove('odd'); return; }
+    const pace = secs / dist, odd = pace < 150 || pace > 900;
+    out.textContent = `Pace ${paceClock(pace)} /km${odd ? '. Stimmen Distanz und Dauer?' : ''}`;
+    out.classList.toggle('odd', odd);
+  };
+  const recognize = async ({ file, text }) => {
+    const mine = ++job, current = () => mine === job && box.isConnected;
+    link = garminLink(text) || link;
+    hash = link;
+    try {
+      const known = link && (await state.store.runsByHash([link])).find(isMine);
+      if (known) {
+        box.innerHTML = `<div class="shot"><p><b>Diesen Lauf hast du schon.</b> ${fmtDate(known.date)}, ${km(known.km)} km.</p></div>`;
+        return;
+      }
+      let found = text ? runFromText(text) : null;
+      if (file) {
+        const url = URL.createObjectURL(file);
+        box.innerHTML = `<div class="shot"><img src="${url}" alt="Dein Screenshot"><p id="shotText">Lese den Screenshot …</p></div>`;
+        box.querySelector('img').onload = box.querySelector('img').onerror = () => URL.revokeObjectURL(url);
+        const [seen, mark] = await Promise.all([
+          readScreenshot(file, message => { if (current()) $('#shotText').textContent = message; }), file.arrayBuffer().then(sha256)
+        ]);
+        if (!current()) return;
+        hash = link || mark; // mit Garmin-Kennung erkennt ein späterer Abruf den Lauf wieder
+        // Text der Lauf-App ist verlässlicher als das Bild, das Bild ergänzt, was darin fehlt
+        found = { km: found?.km ?? seen.km, duration: found?.duration ?? seen.duration, date: found?.date ?? seen.date, checked: seen.checked };
+      } else box.innerHTML = '<div class="shot"><p id="shotText"></p></div>';
+      const out = $('#shotText');
+      if (!found.km && !found.duration) {
+        out.innerHTML = `<b>Keine Laufwerte gefunden.</b> ${link && !file ? 'Der Link von Garmin verrät keine Werte. Mach in Garmin Connect einen Screenshot vom Lauf und wähl ihn oben aus.' : file ? 'Am besten klappt die Seite deiner Lauf-App, auf der Distanz und Zeit zusammen stehen.' : 'Teile am besten einen Screenshot, auf dem Distanz und Zeit stehen.'} Oder trag den Lauf hier von Hand ein.`;
+        return;
+      }
+      // Auch Fehlendes zurücksetzen, sonst blieben Werte vom vorigen Screenshot stehen
+      form.km.value = found.km ? String(found.km).replace('.', ',') : '';
+      form.duration.value = found.duration ? shortClock(found.duration) : '';
+      form.date.value = found.date || today();
+      update();
+      const open = [!found.km && 'die Distanz', !found.duration && 'die Dauer'].filter(Boolean);
+      out.innerHTML = `<b>${open.length ? `Fast fertig, ${open[0]} fehlt noch.` : 'Erkannt. Passt alles?'}</b> ${found.date ? `Datum: ${fmtDate(found.date, { weekday: 'long', day: 'numeric', month: 'long' })}.` : 'Ein Datum war nicht zu sehen, deshalb steht unten heute.'}`;
+      if (open.length) form[found.km ? 'duration' : 'km'].focus();
+    } catch (e) {
+      console.error(e);
+      if (current()) box.innerHTML = `<p class="warn">${esc(e.message || String(e))}</p>`;
+    }
+  };
+  bindDuration(form.duration);
+  form.addEventListener('input', update);
+  form.querySelectorAll('[data-day]').forEach(b => b.onclick = () => { form.date.value = b.dataset.day; update(); });
+  pick($('#shot'), file => recognize({ file }));
+  pick($('#file'), file => guarded(() => importDialog(file)));
   if ($('#dialogSync')) $('#dialogSync').onclick = () => { closeModal(); guarded(() => syncGarmin()); };
-  if ($('#garminSetup')) $('#garminSetup').onclick = closeModal;
-  $('#runForm').onsubmit = e => {
+  $('#appHelp').onclick = appHelpDialog;
+  update();
+  form.onsubmit = e => {
     e.preventDefault();
     guarded(async () => {
-      const f = new FormData(e.target);
-      const run = cleanRun({ date: f.get('date'), km: String(f.get('km')).replace(',', '.'), duration: seconds(f.get('duration')), note: f.get('note'), source: 'manuell' });
-      await state.store.saveRun(run); closeModal(); notice('Lauf gespeichert.'); await reload();
+      const f = new FormData(form), button = form.querySelector('.primary');
+      const run = cleanRun({ date: f.get('date'), km: String(f.get('km')).trim().replace(',', '.'), duration: typedSeconds(f.get('duration')), note: String(f.get('note')).trim(), hash, source: 'manuell' });
+      button.disabled = true;
+      try {
+        const known = [...await state.store.runsBetween(run.date, run.date), ...(hash ? await state.store.runsByHash([hash]) : [])].filter(isMine);
+        const twin = likelyTwin(run, known);
+        if (twin && !confirm(`Am ${fmtDate(twin.date)} hast du schon einen Lauf mit ${km(twin.km)} km. Trotzdem eintragen?`)) return;
+        await state.store.saveRun(run); closeModal(); notice('Lauf gespeichert.'); await reload();
+      } finally { button.disabled = false; }
     });
   };
+  if (shot) recognize(shot); else form.km.focus();
+}
+
+// ---------- Läufe aus anderen Lauf-Apps ----------
+// Exportwege nach den Hilfeseiten der Anbieter, Stand Dezember 2026
+function appHelpDialog() {
+  openModal('Läufe aus deiner Lauf-App', `
+    <h3>Per Screenshot, klappt mit jeder App</h3>
+    <ol class="steps"><li>Öffne den Lauf in deiner App, sodass Distanz und Zeit zu sehen sind, und mach einen Screenshot.</li>
+      <li>${canInstallShare() ? 'Tipp auf „Teilen“ und wähl Laufrudel. Das klappt, sobald du Laufrudel als App installiert hast. Sonst tipp hier' : 'Tipp hier'} auf „Lauf eintragen“ und dann auf „Screenshot“.</li>
+      <li>Werte prüfen, speichern, fertig.</li></ol>
+    <p class="small">Dein Handy liest das Bild selbst. Es wird weder hochgeladen noch gespeichert.</p>
+    <h3>Als Datei, dann ist die Strecke dabei</h3>
+    <details class="helper"><summary>Strava</summary><p>Geht nur auf der Webseite, nicht in der App. Auf strava.com anmelden, den Lauf öffnen, auf die drei Punkte tippen und „GPX exportieren“ wählen.</p></details>
+    <details class="helper"><summary>Garmin Connect</summary><p>Auf connect.garmin.com unter „Aktivitäten“ den Lauf öffnen, oben rechts auf das Zahnrad klicken und den Datei-Export wählen. Die ZIP-Datei kannst du hier direkt auswählen.</p></details>
+    <details class="helper"><summary>Polar Flow</summary><p>Auf flow.polar.com im Tagebuch die Einheit öffnen, oben rechts auf „Exportieren“ und dann FIT, TCX oder GPX wählen.</p></details>
+    <details class="helper"><summary>adidas Running, Nike Run Club, Samsung Health, Apple Fitness</summary><p>Hier gibt es keinen verlässlichen Export für einzelne Läufe. Nimm einen Screenshot.</p></details>
+    <p>Danach hier auf „Lauf eintragen“ und „Datei“ gehen. FIT, TCX, GPX, CSV und ZIP funktionieren.</p>
+    <div class="actions"><button class="primary" id="helpBack">Lauf eintragen</button></div>`);
+  $('#helpBack').onclick = () => manualDialog();
 }
 
 // Hinweis, wenn der Garmin-Schlüssel bald abläuft (Garmin erlaubt höchstens ein Jahr)
@@ -290,14 +410,14 @@ async function previewImport(runs, skipped, title, onDone = () => {}) {
     hashes.length ? state.store.runsByHash(hashes) : []
   ]);
   const mine = [...between, ...byHash, ...state.runs].filter(isMine);
-  const fresh = runs.filter(r => !mine.some(m => sameActivity(m, r) || (!r.start && m.date === r.date && Math.abs(m.km - r.km) < 0.05)));
+  const fresh = runs.filter(r => !knownRun(r, mine));
   const dupes = runs.length - fresh.length;
   // Vorhandene Läufe ohne Strecke, für die diese Quelle eine liefern kann
   const canTrack = r => !!r.track || (r.source === 'Garmin' && r.gps !== false);
   const missing = runs.filter(r => !fresh.includes(r) && canTrack(r))
-    .map(r => ({ from: r, run: mine.find(m => sameActivity(m, r)) })).filter(x => x.run && x.run.track == null);
+    .map(r => ({ from: r, run: knownRun(r, mine) })).filter(x => x.run && x.run.track == null);
   // Läufe ohne GPS (Laufband) einmal abhaken, damit sie nicht immer wieder als fehlend gelten
-  const indoor = runs.filter(r => !fresh.includes(r) && r.gps === false).map(r => mine.find(m => sameActivity(m, r))).filter(m => m && m.track == null);
+  const indoor = runs.filter(r => !fresh.includes(r) && r.gps === false).map(r => knownRun(r, mine)).filter(m => m && m.track == null);
   if (indoor.length) {
     const marks = await trackSource(false, 0, () => {});
     for (const m of indoor) await marks.save(m, '');
@@ -909,42 +1029,165 @@ const welcome = '<section class="hero welcome"><p class="distance">Zusammen<br><
 function viewAccount() {
   const s = state.store;
   if (!s) { app.innerHTML = '<p class="empty">Lädt …</p>'; return; }
-  if (s.mode === 'cloud' && !state.user) {
-    app.innerHTML = `${welcome}<section class="card narrow"><h1>Anmelden</h1>
-      <p class="muted">Laufrudel ist ein geschlossener Kreis. Zugang gibt es nur per Einladung.</p>
-      <form id="login" class="form">
-        <label>E-Mail<input type="email" name="email" autocomplete="username" required></label>
-        <label>Passwort<input type="password" name="password" autocomplete="current-password" required></label>
-        <button class="primary">Anmelden</button> <button type="button" class="link" id="reset">Passwort vergessen</button>
-      </form></section>`;
-    $('#login').onsubmit = e => { e.preventDefault(); const f = new FormData(e.target); guarded(() => s.login(f.get('email'), f.get('password'))); };
-    $('#reset').onclick = () => guarded(async () => { const m = $('[name=email]').value; if (!m) throw Error('Bitte zuerst die E-Mail eintragen.'); await s.resetPassword(m); notice('E-Mail zum Zurücksetzen verschickt.'); });
-    return;
-  }
-  if (s.mode === 'cloud' && !state.allowed) {
-    app.innerHTML = `${welcome}<section class="card narrow"><h1>Noch nicht freigeschaltet</h1>
-      <p>Dein Konto ist angemeldet, aber noch nicht im Rudel. Schick diese Kennung an Christian:</p>
-      <p><code>${esc(state.user.uid)}</code></p><button class="secondary" id="out">Abmelden</button></section>`;
-    $('#out').onclick = () => guarded(() => s.logout());
-    return;
-  }
+  if (s.mode === 'cloud' && !state.user) return viewGate();
+  if (s.mode === 'cloud' && !state.allowed) return viewWaiting();
   const name = state.profiles[state.user.uid]?.name || '';
   app.innerHTML = `<section class="card narrow"><h1>Konto</h1>
     <div class="person">${avatar(state.user.uid)}<b>${esc(name || 'Noch ohne Namen')}</b></div>
     <p class="muted">${s.mode === 'cloud' ? `Angemeldet als ${esc(state.user.email)}` : 'Probemodus: Deine Daten bleiben nur in diesem Browser. Für das gemeinsame Rudel wird Firebase eingerichtet (siehe README).'}</p>
     <form id="profile" class="form"><label>Anzeigename im Rudel<input name="name" maxlength="40" value="${esc(name)}" required></label><button class="primary">Speichern</button></form>
     ${trialHint()}
+    ${inviteSection()}
+    ${installSection()}
     ${garminSection()}
     ${s.mode === 'local' ? '<button class="secondary" id="export">Daten als JSON sichern</button>' : '<button class="secondary" id="out">Abmelden</button>'}
   </section>`;
   $('#profile').onsubmit = e => { e.preventDefault(); guarded(async () => { const n = new FormData(e.target).get('name').trim(); if (!n) throw Error('Bitte einen Namen angeben.'); await s.setProfile(n); notice('Gespeichert.'); await reload(); }); };
-  bindGarmin(); bindTrial();
+  bindGarmin(); bindTrial(); bindRequests(); bindInstall();
+  if ($('#invite')) $('#invite').onclick = () => guarded(invite);
+  if ($('#installHelp')) $('#installHelp').onclick = appHelpDialog;
   if ($('#out')) $('#out').onclick = () => guarded(() => s.logout());
   if ($('#export')) $('#export').onclick = () => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(s.exportAll(), null, 2)], { type: 'application/json' }));
     a.download = `laufrudel-${today()}.json`; a.click();
   };
+}
+
+// ---------- Anmelden, einladen, freischalten ----------
+let gate = 'login', typedMail = '';   // login, reset, sent oder join · Adresse bleibt beim Wechseln stehen
+let joining = null;                   // läuft gerade eine Anmeldung samt Anfrage?
+
+function viewGate() {
+  const mail = (label = 'E-Mail') => `<label>${label}<input type="email" name="email" autocomplete="username" value="${esc(typedMail)}" required></label>`;
+  const page = {
+    login: `<h1>Anmelden</h1><form id="gateForm" class="form">${mail()}
+        <label>Passwort<input type="password" name="password" autocomplete="current-password" required></label>
+        <button class="primary">Anmelden</button></form>
+      <div class="gatelinks"><button class="link" data-gate="reset">Passwort vergessen?</button><button class="link" data-gate="join">Eingeladen? Konto anlegen</button></div>`,
+    reset: `<h1>Neues Passwort</h1><p class="muted">Du bekommst eine E-Mail mit einem Link. Dort vergibst du das neue Passwort.</p>
+      <form id="gateForm" class="form">${mail('Deine E-Mail')}<button class="primary">Link schicken</button></form>
+      <div class="gatelinks"><button class="link" data-gate="login">Zurück zum Anmelden</button></div>`,
+    sent: `<h1>Schau in dein Postfach</h1><p>Gibt es zu <b>${esc(typedMail)}</b> ein Konto, ist der Link jetzt unterwegs.</p>
+      <p class="muted">Nichts angekommen? Sieh im Spam-Ordner nach und prüf die Adresse auf Tippfehler.</p>
+      <button class="primary wide" data-gate="login">Zum Anmelden</button>
+      <div class="gatelinks"><button class="link" data-gate="reset">Adresse ändern oder noch einmal schicken</button></div>`,
+    join: `<h1>Ins Rudel kommen</h1><p class="muted">Laufrudel ist ein geschlossener Kreis. Leg dein Konto an, danach schaltet Christian dich frei.</p>
+      <form id="gateForm" class="form"><label>Dein Name im Rudel<input name="name" maxlength="40" autocomplete="name" required></label>${mail()}
+        <label>Passwort wählen<input type="password" name="password" autocomplete="new-password" minlength="6" required><small>Mindestens 6 Zeichen.</small></label>
+        <button class="primary">Konto anlegen</button></form>
+      <div class="gatelinks"><button class="link" data-gate="login">Ich habe schon ein Konto</button></div>`
+  }[gate];
+  app.innerHTML = `${welcome}<section class="card narrow">${page}</section>`;
+  const form = $('#gateForm');
+  if ($('#notice').matches(':popover-open')) $('#notice').hidePopover(); // alte Fehlermeldung gehört nicht zur neuen Seite
+  app.querySelectorAll('[data-gate]').forEach(b => b.onclick = () => { if (form?.email) typedMail = form.email.value.trim(); gate = b.dataset.gate; viewGate(); });
+  if (!form) return;
+  form.onsubmit = e => {
+    e.preventDefault();
+    const f = new FormData(form), button = form.querySelector('.primary');
+    typedMail = String(f.get('email')).trim();
+    guarded(async () => {
+      button.disabled = true;
+      try {
+        if (gate === 'reset') { await state.store.resetPassword(typedMail); gate = 'sent'; viewGate(); }
+        else if (gate === 'join') await join(String(f.get('name')).trim(), typedMail, f.get('password'));
+        else await state.store.login(typedMail, f.get('password'));
+      } finally { button.disabled = false; }
+    });
+  };
+}
+
+async function join(name, email, password) {
+  if (!name) throw Error('Bitte einen Namen angeben.');
+  joining = (async () => {
+    await state.store.signUp(email, password);
+    // Klappt die Anfrage nicht, lässt sie sich auf der Warteseite nachholen
+    try { await state.store.requestAccess(name); } catch (e) { console.error(e); }
+  })();
+  try { await joining; } finally { joining = null; }
+}
+
+// Angemeldet, aber noch nicht freigeschaltet
+async function viewWaiting() {
+  const uid = state.user.uid;
+  app.innerHTML = `${welcome}<section class="card narrow"><p class="empty">Lädt …</p></section>`;
+  let request = null, blocked = false;
+  try { request = await state.store.myRequest(); } catch (e) { console.error(e); blocked = e.code === 'permission-denied'; }
+  if (state.user?.uid !== uid || state.allowed) return; // inzwischen ab- oder freigemeldet
+  app.innerHTML = `${welcome}<section class="card narrow">${request
+    ? `<h1>Fast geschafft, ${esc(request.name)}</h1><p>Deine Anfrage ist da. Sag Christian kurz Bescheid. Nach der Freischaltung geht es hier direkt los.</p>`
+    : blocked ? `<h1>Noch nicht freigeschaltet</h1><p>Dein Konto ist angelegt, aber noch nicht im Rudel. Schick diese Kennung an Christian:</p><p><code>${esc(uid)}</code></p>`
+      : `<h1>Noch nicht freigeschaltet</h1><p>Schick Christian eine Anfrage, dann kann er dich ins Rudel lassen.</p>
+        <form id="askForm" class="form"><label>Dein Name im Rudel<input name="name" maxlength="40" autocomplete="name" required></label><button class="primary">Anfrage schicken</button></form>`}
+    <div class="actions waitfoot"><button class="${request || blocked ? 'primary' : 'secondary'}" id="recheck">Nochmal prüfen</button><button class="secondary" id="out">Abmelden</button></div></section>`;
+  $('#out').onclick = () => guarded(() => state.store.logout());
+  $('#recheck').onclick = () => guarded(async () => { if (!await enter()) notice('Noch nicht freigeschaltet.'); });
+  if ($('#askForm')) $('#askForm').onsubmit = e => {
+    e.preventDefault(); const name = new FormData(e.target).get('name').trim();
+    guarded(async () => { if (!name) throw Error('Bitte einen Namen angeben.'); await state.store.requestAccess(name); await viewWaiting(); });
+  };
+}
+
+function requestHint() {
+  return state.requests.map(r => `<div class="panel hint first"><span><b>${esc(r.name)} möchte ins Rudel</b><small>${esc(r.email)}. Lass nur Leute rein, die du kennst: Sie sehen alle Läufe.</small></span>
+    <span class="actions"><button class="primary" data-admit="${esc(r.id)}">Freischalten</button><button class="secondary" data-refuse="${esc(r.id)}">Ablehnen</button></span></div>`).join('');
+}
+function bindRequests() {
+  const find = id => state.requests.find(r => r.id === id);
+  const act = (b, fn, text) => guarded(async () => { b.disabled = true; try { await fn(); notice(text); await reload(); } finally { b.disabled = false; } });
+  app.querySelectorAll('[data-admit]').forEach(b => b.onclick = () => { const r = find(b.dataset.admit); act(b, () => state.store.admit(r), `${r.name} ist jetzt im Rudel.`); });
+  app.querySelectorAll('[data-refuse]').forEach(b => b.onclick = () => { const r = find(b.dataset.refuse); if (confirm(`Anfrage von ${r.name} (${r.email}) ablehnen?`)) act(b, () => state.store.dropRequest(r.id), 'Anfrage abgelehnt.'); });
+}
+
+const inviteSection = () => state.admin ? `<h2>Freunde einladen</h2>${requestHint()}
+  <p class="muted">Schick den Link weiter. Deine Freunde legen damit ihr Konto an, und du schaltest sie hier frei.</p>
+  <button class="secondary wide" id="invite">${icon('share')}Einladung teilen</button>` : '';
+async function invite() {
+  const url = `${location.origin}${location.pathname}#einladung`;
+  const text = 'Komm in unser Laufrudel! Leg dir über den Link ein Konto an, dann schalte ich dich frei:';
+  if (navigator.share && touch) { try { await navigator.share({ title: 'Laufrudel', text, url }); } catch (e) { if (e.name !== 'AbortError') throw e; } return; }
+  await navigator.clipboard.writeText(`${text} ${url}`); notice('Einladung kopiert. Füg sie in deine Nachricht ein.');
+}
+
+// ---------- Als App aufs Handy ----------
+const HINT_OFF = 'laufrudel.installHinweisAus';
+const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const iphone = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const canInstallShare = () => /Android/.test(navigator.userAgent); // Teilen an Web-Apps kann nur Android, nicht iOS
+let installPrompt = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; if (state.allowed && !modal.open && ['feed', 'konto'].includes(route())) render(); });
+addEventListener('appinstalled', () => { installPrompt = null; localStorage.setItem(HINT_OFF, '1'); notice('Laufrudel liegt jetzt auf deinem Startbildschirm.'); if (state.allowed) render(); });
+
+const installSteps = () => iphone ? `<ol class="steps"><li>Öffne diese Seite in Safari.</li><li>Tipp auf „Teilen“. Siehst du das Symbol nicht, tipp zuerst auf die Seitenmenü-Taste neben der Adresse.</li>
+    <li>Wähl „Zum Home-Bildschirm“, lass „Als Web-App öffnen“ an und tipp auf „Hinzufügen“.</li></ol><p class="small">Beim ersten Öffnen meldest du dich noch einmal an.</p>`
+  : installPrompt ? '' : '<p>Öffne im Browser das Menü (drei Punkte) und wähl „App installieren“ oder „Zum Startbildschirm hinzufügen“. Am besten klappt es mit Chrome.</p>';
+const installButton = () => installPrompt ? '<button class="primary" data-install>App installieren</button>' : '';
+
+function installHint() {
+  if (!touch || installed || localStorage.getItem(HINT_OFF)) return '';
+  return `<div class="panel hint first"><span><b>Leg dir Laufrudel aufs Handy</b><small>Als Symbol auf dem Startbildschirm, ohne App Store.</small></span>
+    <span class="actions">${installButton() || '<button class="primary" id="installHow">So geht’s</button>'}<button class="secondary" id="installOff">Ausblenden</button></span></div>`;
+}
+const installSection = () => `<h2>App aufs Handy</h2>${installed ? '<p class="muted">Du nutzt Laufrudel schon als App.</p>'
+  : touch ? installSteps() + installButton() : '<p class="muted">Öffne Laufrudel auf dem Handy und geh dort auf „Konto“. Da steht, wie du das Symbol auf den Startbildschirm legst.</p>'}
+  <button class="link" id="installHelp">Läufe aus anderen Lauf-Apps übernehmen</button>`;
+function bindInstall() {
+  app.querySelectorAll('[data-install]').forEach(b => b.onclick = () => guarded(async () => {
+    const prompt = installPrompt; installPrompt = null; await prompt.prompt(); await prompt.userChoice; render();
+  }));
+  if ($('#installHow')) $('#installHow').onclick = () => openModal('Laufrudel aufs Handy', installSteps());
+  if ($('#installOff')) $('#installOff').onclick = () => { localStorage.setItem(HINT_OFF, '1'); render(); };
+}
+
+// ---------- Von einer Lauf-App geteilt (Android) ----------
+async function openShared() {
+  if (route() !== 'teilen') return;
+  history.replaceState(null, '', '#feed'); render();
+  const shared = await takeShared();
+  if (!shared) { notice('Es kam nichts an. Versuch es bitte noch einmal.', true); return; }
+  if (shared.file && !shared.file.type.startsWith('image/')) await importDialog(shared.file);
+  else manualDialog(shared);
 }
 
 // ---------- Probemodus und Umzug ----------
@@ -1034,20 +1277,44 @@ function bindGarmin() {
 
 // ---------- Start ----------
 document.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => { location.hash = b.dataset.nav; });
-$('#addRun').onclick = manualDialog;
+$('#addRun').onclick = () => manualDialog();
 $('#close').onclick = closeModal;
-addEventListener('hashchange', () => { render(); scrollTo(0, 0); });
+addEventListener('hashchange', () => { openInvitation(); render(); scrollTo(0, 0); });
+
+// Einladungslink: gleich zum Konto-Anlegen
+function openInvitation() {
+  if (route() !== 'einladung') return;
+  gate = 'join'; history.replaceState(null, '', '#feed');
+}
+
+// Prüft die Freigabe des angemeldeten Kontos und lädt die App. false, wenn sie noch fehlt.
+async function enter() {
+  const { user, store } = state, access = await store.access(user.uid);
+  if (state.user !== user) return false; // inzwischen abgemeldet
+  Object.assign(state, { allowed: access.allowed, admin: access.admin });
+  if (!access.allowed) return false;
+  await reload();
+  if (!state.profiles[user.uid]) {
+    if (access.name) { await store.setProfile(access.name); await reload(); notice(`Willkommen im Rudel, ${access.name}!`); }
+    else { location.hash = 'konto'; notice('Willkommen! Bitte zuerst einen Anzeigenamen festlegen.'); }
+  }
+  await openShared();
+  return true;
+}
+
+// Nötig fürs Teilen aus anderen Apps. Zwischengespeichert wird nichts, damit immer die neueste Fassung läuft.
+navigator.serviceWorker?.register('./sw.js').catch(e => console.warn('Service Worker', e));
 
 guarded(async () => {
-  render();
+  openInvitation(); render();
   state.store = await createStore(config);
   state.store.onUser(user => guarded(async () => {
-    state.user = user;
+    Object.assign(state, { user, allowed: false, admin: false, requests: [] });
     garmin.setUser(user?.uid);
-    state.allowed = user ? await state.store.isAllowed(user.uid) : false;
-    if (state.allowed) {
-      await reload();
-      if (!state.profiles[user.uid]) { location.hash = 'konto'; notice('Willkommen! Bitte zuerst einen Anzeigenamen festlegen.'); }
-    } else render();
+    if (user && joining) await joining.catch(() => {});
+    if (state.user !== user) return;
+    if (!user) { closeModal(); render(); return; }
+    gate = 'login';
+    if (!await enter() && state.user === user) render();
   }));
 });
