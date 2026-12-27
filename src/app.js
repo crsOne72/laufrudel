@@ -1578,9 +1578,9 @@ function bindLead() {
   };
   if ($('#leadLeave')) $('#leadLeave').onclick = () => guarded(async () => {
     if (!confirm('Deine Rolle abgeben? Du kannst danach niemanden mehr freischalten.')) return;
-    // Frisch nachsehen: Das Rudel soll nie ohne Leitung dastehen
-    if (!(await state.store.leads()).some(uid => uid !== state.user.uid)) { await reload(); throw Error('Außer dir leitet niemand mehr das Rudel. Gib die Rolle zuerst weiter.'); }
-    await state.store.leaveLead(); notice('Du hast die Rolle abgegeben.'); await reload();
+    // Das Rudel soll nie ohne Leitung dastehen
+    if (!await state.store.leaveLead()) { await reload(); throw Error('Das ging nicht, gerade hat noch jemand die Rolle abgegeben. Leitet außer dir niemand mehr das Rudel, gib sie zuerst weiter.'); }
+    notice('Du hast die Rolle abgegeben.'); await reload();
   });
 }
 

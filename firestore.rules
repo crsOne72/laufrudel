@@ -21,7 +21,7 @@ service cloud.firestore {
     // Rolle oder den Zugang entziehen geht nur in der Konsole, damit niemand die übrigen aussperren kann.
     match /allowedUsers/{uid} {
       allow get: if signedIn() && request.auth.uid == uid;
-      allow list: if member() && resource.data.admin == true;
+      allow get, list: if member() && resource.data.admin == true;
       allow update: if admin()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['admin'])
         && request.resource.data.admin == (uid != request.auth.uid);

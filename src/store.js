@@ -137,7 +137,19 @@ async function cloudStore(config) {
       if (!keep) batch.update(fs.doc(db, 'allowedUsers', me()), { admin: false });
       await batch.commit();
     },
-    leaveLead: () => fs.updateDoc(fs.doc(db, 'allowedUsers', me()), { admin: false }),
+    // Als Transaktion: Geben zwei gleichzeitig ab, klappt es nur bei einer Person. false, wenn sonst niemand leitet
+    async leaveLead() {
+      const others = (await this.leads()).filter(uid => uid !== me());
+      if (!others.length) return false;
+      try {
+        await fs.runTransaction(db, async tx => {
+          // Wer die Rolle nicht mehr hat, ist nicht mehr lesbar, dann schlägt die Transaktion fehl
+          await tx.get(fs.doc(db, 'allowedUsers', others[0]));
+          tx.update(fs.doc(db, 'allowedUsers', me()), { admin: false });
+        });
+      } catch (e) { if (e.code === 'permission-denied') return false; throw e; }
+      return true;
+    },
     dropRequest: uid => fs.deleteDoc(fs.doc(db, 'requests', uid)),
 
     async profiles() {
