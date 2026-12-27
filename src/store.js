@@ -70,6 +70,13 @@ function localStore() {
     },
     async deleteRace(id) { delete data.races[id]; save(); },
     async setRaceEntry(id, dist) { const { entries } = data.races[id]; if (dist == null) delete entries[uid]; else entries[uid] = dist; save(); },
+    async meetups(from) { return Object.values(data.meetups || {}).filter(m => m.date >= from); },
+    async saveMeetup(m) {
+      const id = m.id || newId(), old = data.meetups?.[id];
+      data.meetups = { ...data.meetups, [id]: { ...m, id, owner: uid, going: old?.going || [uid], created: old?.created || stamp(), updated: stamp() } }; save(); return id;
+    },
+    async deleteMeetup(id) { delete data.meetups[id]; save(); },
+    async setGoing(id, on) { const m = data.meetups[id]; m.going = m.going.filter(x => x !== uid); if (on) m.going.push(uid); save(); },
     async plan() { return data.plan || null; },
     async savePlan(plan) { data.plan = { ...plan, created: plan.created || stamp(), updated: stamp() }; save(); return data.plan; },
     async deletePlan() { delete data.plan; save(); },
@@ -205,6 +212,23 @@ async function cloudStore(config) {
     },
     deleteRace: id => fs.deleteDoc(fs.doc(db, 'races', id)),
     setRaceEntry: (id, dist) => fs.updateDoc(fs.doc(db, 'races', id), new fs.FieldPath('entries', me()), dist ?? fs.deleteField()),
+
+    // Laufverabredungen ab einem Tag, vergangene braucht niemand mehr
+    meetups: from => list(fs.query(fs.collection(db, 'meetups'), fs.where('date', '>=', from))),
+    // Beim Ändern bleibt `going` außen vor, damit gleichzeitige Zusagen erhalten bleiben
+    async saveMeetup({ id, date, time, km, effort, place, note }) {
+      const fields = { date, time, km, effort, place, note };
+      if (id) {
+        const change = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v ?? fs.deleteField()]));
+        await fs.updateDoc(fs.doc(db, 'meetups', id), { ...change, updated: stamp() });
+        return id;
+      }
+      const fresh = newId(), now = stamp();
+      await fs.setDoc(fs.doc(db, 'meetups', fresh), strip({ ...fields, owner: me(), going: [me()], created: now, updated: now }));
+      return fresh;
+    },
+    deleteMeetup: id => fs.deleteDoc(fs.doc(db, 'meetups', id)),
+    setGoing: (id, on) => fs.updateDoc(fs.doc(db, 'meetups', id), { going: on ? fs.arrayUnion(me()) : fs.arrayRemove(me()) }),
 
     // Ein Trainingsplan pro Person, Dokument-ID ist die eigene UID
     async plan() { const d = await fs.getDoc(fs.doc(db, 'plans', me())); return d.exists() ? d.data() : null; },

@@ -12,7 +12,8 @@ import {
   GOALS, LEVELS, SESSIONS, createPlan, planSummary, planWeeks, nextSession, editSession, suggestStart,
   RACES, cleanRace, parseDistances, raceLabel, byRaceDay, nextRace, raceCountdown, goalFor, raceResults, raceCalendar, trackPaths, withoutTrack, trialRest,
   typedDuration, typedSeconds, likelyTwin, knownRun, authMessage,
-  iso, cleanComment, groupReactions, likedBy, COMMENT_MAX
+  iso, cleanComment, groupReactions, likedBy, COMMENT_MAX,
+  EFFORTS, cleanMeetup, meetupStart, meetupTitle, meetupTime, comingMeetups, nextWeekday, meetupInvite
 } from './model.js';
 
 const $ = s => document.querySelector(s);
@@ -23,9 +24,10 @@ const app = $('#app'), modal = $('#modal');
 // weekRuns: Läufe aller Mitglieder in dieser und den vier Wochen davor (Wochenübersicht, Rudel)
 // plan: eigener Trainingsplan · planRuns: eigene Läufe seit Planbeginn · planBlocked: Regeln noch ohne `plans`
 // races: Rennkalender des Rudels · racesBlocked: Regeln noch ohne `races`
+// meetups: Laufverabredungen ab gestern (wegen später Läufe über Mitternacht) · meetupsBlocked: Regeln noch ohne `meetups`
 // admin: darf freischalten · requests: offene Beitrittsanfragen (nur für Admins)
 // myRuns: alle eigenen Läufe für die Analytik, erst beim Öffnen geladen (null = noch nicht)
-const state = { store: null, user: null, allowed: false, profiles: {}, runs: [], challengeRuns: [], weekRuns: [], challenges: [], myRuns: null, plan: null, planRuns: [], planBlocked: false, races: [], racesBlocked: false, admin: false, requests: [] };
+const state = { store: null, user: null, allowed: false, profiles: {}, runs: [], challengeRuns: [], weekRuns: [], challenges: [], myRuns: null, plan: null, planRuns: [], planBlocked: false, races: [], racesBlocked: false, meetups: [], meetupsBlocked: false, admin: false, requests: [] };
 // Likes und Kommentare je Lauf, nur für die sichtbaren Karten geladen. `turn` zählt eigene Änderungen und
 // Neuladen, damit eine ältere Antwort nichts Neueres überschreibt. blocked: Regeln noch ohne Reaktionen
 const reactions = { byRun: new Map(), fresh: new Set(), turn: 0, blocked: false };
@@ -80,6 +82,13 @@ async function loadRaces() {
   Object.assign(state, { races: races.sort(byRaceDay), racesBlocked: blocked });
 }
 
+async function loadMeetups() {
+  const { user } = state;
+  let meetups = [], blocked = false;
+  try { meetups = await state.store.meetups(add(today(), -1)); } catch (e) { if (e.code !== 'permission-denied') throw e; blocked = true; }
+  if (state.user === user) Object.assign(state, { meetups, meetupsBlocked: blocked });
+}
+
 // Ohne die neuen Regeln gibt es keine Anfragen, der Rest läuft weiter
 async function loadRequests() {
   let requests = [];
@@ -90,7 +99,7 @@ async function loadRequests() {
 async function reload() {
   const week = monday(today());
   const [profiles, runs, challenges, weekRuns] = await Promise.all([
-    state.store.profiles(), state.store.runs(), state.store.challenges(), state.store.runsBetween(add(week, -28), add(week, 6)), loadPlan(), loadRaces(), loadRequests()
+    state.store.profiles(), state.store.runs(), state.store.challenges(), state.store.runsBetween(add(week, -28), add(week, 6)), loadPlan(), loadRaces(), loadMeetups(), loadRequests()
   ]);
   const span = challengeSpan(challenges);
   const challengeRuns = span ? await state.store.runsBetween(span.from, span.to) : [];
@@ -239,7 +248,10 @@ function commentDialog(r) {
   guarded(async () => { await loadReactions([r.id]); draw(); });
 }
 
-const reactionHint = () => reactions.blocked && state.admin ? `<p class="warn first">Likes, Kommentare und eigene Lauftitel sind noch nicht freigeschaltet. Dafür müssen die aktuellen <a href="https://github.com/crsOne72/laufrudel/blob/main/firestore.rules" target="_blank" rel="noopener">Firestore-Regeln</a> einmal in der Firebase-Konsole veröffentlicht werden.</p>` : '';
+const rulesHint = () => {
+  const missing = [reactions.blocked && 'Likes, Kommentare und eigene Lauftitel', state.meetupsBlocked && 'Laufverabredungen'].filter(Boolean);
+  return missing.length && state.admin ? `<p class="warn first">${missing.join(' sowie ')} sind noch nicht freigeschaltet. Dafür müssen die aktuellen <a href="https://github.com/crsOne72/laufrudel/blob/main/firestore.rules" target="_blank" rel="noopener">Firestore-Regeln</a> einmal in der Firebase-Konsole veröffentlicht werden.</p>` : '';
+};
 
 // Speichert einen Lauf. Kennen die Regeln in Firebase den Titel noch nicht, dann ohne ihn (Ergebnis false).
 async function saveRun(run) {
@@ -277,7 +289,8 @@ function viewFeed() {
   const open = state.challenges.filter(c => challengePhase(c).phase !== 'over').sort(byStart);
   const joined = open.filter(isIn), shown = (joined.length ? joined : open).slice(0, 2);
   const option = (value, label) => `<option value="${esc(value)}"${feed.owner === value ? ' selected' : ''}>${esc(label)}</option>`;
-  app.innerHTML = `${wrongBuild()}${reactionHint()}${requestBox()}${trialHint()}${installHint()}${weekHero()}${upNext()}${garminReminder()}${trackHint()}
+  app.innerHTML = `${wrongBuild()}${rulesHint()}${requestBox()}${trialHint()}${installHint()}${weekHero()}${upNext()}${garminReminder()}${trackHint()}
+    <section id="meetups"></section>
     <div class="columns">
       <section class="col-challenges"><div class="sectionhead"><h2>${icon('trophy')}Challenges</h2><a class="more" href="#challenges">Alle ansehen</a></div>
         ${shown.length ? `<div class="chlist">${shown.map(challengeCard).join('')}</div>` : '<p class="panel empty">Gerade läuft keine Challenge.</p>'}</section>
@@ -299,7 +312,7 @@ function viewFeed() {
     const next = app.querySelectorAll('.run')[first]; if (next) { next.tabIndex = -1; next.focus({ preventScroll: true }); }
   };
   app.querySelectorAll('[data-edit-run]').forEach(b => b.onclick = () => { const r = state.runs.find(x => x.id === b.dataset.editRun && isMine(x)); if (r) editDialog(r); });
-  bindChallenges(); bindRaces(); bindReactions(runs.slice(0, feed.limit));
+  drawMeetups(); bindChallenges(); bindRaces(); bindReactions(runs.slice(0, feed.limit));
 }
 
 async function deleteRun(r) {
@@ -713,6 +726,132 @@ function challengeDialog() {
       await state.store.saveChallenge(c); closeModal(); notice('Challenge angelegt.'); await reload();
     });
   };
+}
+
+// ---------- Laufverabredungen ----------
+const meetupLimit = 3;
+let allMeetups = false; // „Alle anzeigen“ angetippt
+const isGoing = m => m.going.includes(state.user.uid);
+const meetupWhen = m => `${sessionDay(m.date)}, ${meetupTime(m)}`;
+const goingText = m => m.going.length === 1 ? (isGoing(m) ? 'Bisher nur du' : `Bisher nur ${nameOf(m.going[0])}`) : `${m.going.length} dabei`;
+
+function meetupCard(m) {
+  const more = m.going.length - 4;
+  return `<article class="panel race meetup${isGoing(m) ? ' mine' : ''}">${raceDate(m.date)}
+    <div class="ctitle"><button data-meetup="${esc(m.id)}">${meetupTitle(m)}</button><span class="small">${meetupWhen(m)}${m.place ? ` · ${esc(m.place)}` : ''}</span></div>
+    <div class="between chfoot"><span class="stack">${m.going.slice(0, 4).map(avatar).join('')}<small>${more > 0 ? `+${more} · ` : ''}${esc(goingText(m))}</small></span>
+      ${isGoing(m) ? `<span class="tag now">Du bist dabei</span>` : `<button class="primary" data-join="${esc(m.id)}">Bin dabei</button>`}</div></article>`;
+}
+
+// Eigener Behälter, damit Zusagen erscheinen, ohne die ganze Übersicht neu zu zeichnen
+function drawMeetups() {
+  const box = $('#meetups');
+  if (!box || state.meetupsBlocked) return;
+  const coming = comingMeetups(state.meetups), shown = allMeetups ? coming : coming.slice(0, meetupLimit);
+  const focused = box.contains(document.activeElement) && (document.activeElement.dataset.meetup || document.activeElement.dataset.join);
+  box.innerHTML = `<div class="sectionhead"><h2>${icon('people')}Zusammen laufen</h2><button class="secondary" id="newMeetup">${icon('plus')}<span><span class="long">Lauf </span>verabreden</span></button></div>
+    ${shown.length ? `<div class="meetups">${shown.map(meetupCard).join('')}</div>` : '<p class="panel empty">Noch nichts verabredet. Schlag einen Lauf vor, das Rudel sagt mit einem Tipp zu.</p>'}
+    ${coming.length > shown.length ? `<button class="link wide" id="allMeetups">Alle ${coming.length} Verabredungen anzeigen</button>` : ''}`;
+  $('#newMeetup').onclick = () => meetupDialog();
+  if ($('#allMeetups')) $('#allMeetups').onclick = () => { allMeetups = true; drawMeetups(); box.querySelectorAll('[data-meetup]')[meetupLimit]?.focus(); };
+  box.querySelectorAll('[data-meetup]').forEach(b => { b.onclick = () => meetupDetails(b.dataset.meetup); if (b.dataset.meetup === focused) b.focus({ preventScroll: true }); });
+  box.querySelectorAll('[data-join]').forEach(b => b.onclick = () => guarded(async () => {
+    b.disabled = true;
+    try { await setGoing(b.dataset.join, true); } finally { b.disabled = false; }
+  }));
+}
+
+const refreshMeetups = async () => { await loadMeetups(); drawMeetups(); };
+
+async function setGoing(id, on) {
+  try { await state.store.setGoing(id, on); } catch (e) {
+    await refreshMeetups();
+    if (!state.meetups.some(m => m.id === id)) { closeModal(); throw Error('Diese Verabredung wurde inzwischen abgesagt.'); }
+    throw e;
+  }
+  notice(on ? 'Du bist dabei!' : 'Du hast abgesagt.');
+  await refreshMeetups();
+}
+
+const meetupLink = m => `${location.origin}${location.pathname}#verabredung/${m.id}`;
+
+function meetupDetails(id, fresh = false) {
+  const m = state.meetups.find(x => x.id === id);
+  if (!m) return;
+  const going = isGoing(m), own = isMine(m), text = meetupInvite(m);
+  openModal(meetupTitle(m), `<div id="meetup" class="chhead">${raceDate(m.date)}<div><b>${meetupWhen(m)}</b><span class="small">${m.place ? `Treffpunkt: ${esc(m.place)}` : 'Treffpunkt noch offen'}</span></div></div>
+    ${m.note ? `<p class="racenote">${esc(m.note)}</p>` : ''}
+    ${own ? '' : `<div class="choices goingrow">${going ? '<b>Du bist dabei</b><button class="link" id="meetupLeave">Doch nicht dabei</button>' : '<button class="primary wide" id="meetupJoin">Bin dabei</button>'}</div>`}
+    <h3>${esc(goingText(m))}</h3><ul class="runners">${m.going.map(uid => `<li class="between"><div class="person">${avatar(uid)}<b>${esc(nameOf(uid))}${you(uid)}</b></div>${uid === m.owner ? '<span class="small">hat eingeladen</span>' : ''}</li>`).join('')}</ul>
+    ${state.store.mode === 'local' ? '<p class="small">Im Probemodus sieht nur dieser Browser die Verabredung. Einladen kannst du im Rudel-Modus.</p>'
+      : `<h3>Wer soll noch mit?</h3><div class="actions"><a class="button primary" href="https://wa.me/?text=${encodeURIComponent(`${text}\n${meetupLink(m)}`)}" target="_blank" rel="noopener noreferrer">Per WhatsApp einladen</a>
+        <button class="secondary" id="meetupShare">${icon('share')}${navigator.share && touch ? 'Anders teilen' : 'Text kopieren'}</button></div>`}
+    <div class="actions racefoot"><button class="secondary" id="meetupIcs">${icon('calendar')}In meinen Kalender</button>
+      ${own ? '<button class="secondary" id="meetupEdit">Ändern oder absagen</button>' : ''}</div>`);
+  const answer = on => guarded(async () => {
+    const button = $('#meetupJoin') || $('#meetupLeave'); button.disabled = true;
+    try { await setGoing(id, on); } finally { button.disabled = false; }
+    if (button.isConnected && modal.open) meetupDetails(id, true);
+  });
+  if ($('#meetupJoin')) $('#meetupJoin').onclick = () => answer(true);
+  if ($('#meetupLeave')) $('#meetupLeave').onclick = () => answer(false);
+  if ($('#meetupShare')) $('#meetupShare').onclick = () => guarded(() => shareText(text, meetupLink(m), 'Einladung kopiert. Füg sie in deine Nachricht ein.'));
+  $('#meetupIcs').onclick = () => downloadCalendar([{ ...m, title: 'Laufrudel', distances: [m.km], entries: {} }], `Lauf ${m.date}`);
+  if ($('#meetupEdit')) $('#meetupEdit').onclick = () => meetupDialog(m);
+  // Vielleicht hat inzwischen jemand zugesagt oder etwas geändert
+  if (!fresh) guarded(async () => {
+    const before = JSON.stringify(m), head = $('#meetup');
+    await refreshMeetups();
+    if (!head.isConnected || !modal.open) return;
+    const now = state.meetups.find(x => x.id === id);
+    if (!now) { closeModal(); notice('Diese Verabredung wurde inzwischen abgesagt.', true); } else if (JSON.stringify(now) !== before) meetupDetails(id, true);
+  });
+}
+
+function meetupDialog(m) {
+  const saturday = nextWeekday(6), sunday = nextWeekday(0), others = m ? m.going.filter(uid => uid !== m.owner).map(nameOf) : [];
+  openModal(m ? 'Verabredung ändern' : 'Lauf verabreden', `<form id="meetupForm" class="form">
+    ${others.length ? `<p class="warn">${esc(new Intl.ListFormat('de').format(others))} ${others.length === 1 ? 'hat' : 'haben'} schon zugesagt. Sag kurz Bescheid, wenn du etwas änderst, die App verschickt keine Nachricht.</p>` : ''}
+    <fieldset><legend>Wann?</legend><div class="when"><button type="button" class="secondary" data-day="${saturday}" aria-label="Samstag">Sa</button><button type="button" class="secondary" data-day="${sunday}" aria-label="Sonntag">So</button>
+      <input type="date" name="date" value="${m?.date || sunday}" min="${today()}" aria-label="Datum" required></div></fieldset>
+    <div class="pair"><label>Uhrzeit<input type="time" name="time" value="${m?.time || '10:00'}" required></label>
+      <label>Distanz (km)<input name="km" inputmode="decimal" value="${m ? String(m.km).replace('.', ',') : ''}" placeholder="12" autocomplete="off" required></label></div>
+    <fieldset><legend>Tempo</legend><div class="days efforts">${Object.entries(EFFORTS).map(([k, e]) => `<label><input type="radio" name="effort" value="${k}"${k === (m?.effort || 'locker') ? ' checked' : ''}><span>${e.label}</span></label>`).join('')}</div></fieldset>
+    <label>Treffpunkt (optional)<input name="place" maxlength="80" value="${esc(m?.place)}" placeholder="z. B. Parkplatz am See" autocomplete="off"></label>
+    <label>Notiz (optional)<textarea name="note" maxlength="500" rows="2" placeholder="z. B. Pace um 6:00, danach Kaffee">${esc(m?.note)}</textarea></label>
+    <div class="actions"><button class="primary">${m ? 'Speichern' : 'Verabreden'}</button>${m ? '<button type="button" class="danger" id="meetupDelete">Absagen</button>' : ''}</div></form>`);
+  const form = $('#meetupForm'), mark = () => form.querySelectorAll('[data-day]').forEach(b => b.setAttribute('aria-pressed', b.dataset.day === form.date.value));
+  form.querySelectorAll('[data-day]').forEach(b => b.onclick = () => { form.date.value = b.dataset.day; mark(); });
+  form.date.oninput = mark; mark();
+  if (m) $('#meetupDelete').onclick = () => guarded(async () => {
+    if (!confirm(`Diesen Lauf für alle absagen?${others.length ? '\nDie App verschickt keine Nachricht, sag den anderen bitte selbst Bescheid.' : ''}`)) return;
+    await state.store.deleteMeetup(m.id); closeModal(); notice('Verabredung abgesagt.'); await refreshMeetups();
+  });
+  form.onsubmit = e => {
+    e.preventDefault();
+    guarded(async () => {
+      const next = cleanMeetup({ ...Object.fromEntries(new FormData(form)), id: m?.id }), button = form.querySelector('.primary');
+      if ((next.date !== m?.date || next.time !== m?.time) && meetupStart(next) < new Date()) throw Error('Dieser Zeitpunkt ist schon vorbei.');
+      button.disabled = true;
+      try {
+        const id = await state.store.saveMeetup(next);
+        notice(m ? 'Verabredung geändert.' : 'Steht! Jetzt noch einladen.'); await refreshMeetups();
+        if (form.isConnected && modal.open) meetupDetails(id, true); // gleich weiter zum Einladen
+      } finally { button.disabled = false; }
+    });
+  };
+}
+
+// Link aus einer Einladung. Er bleibt in der Adresse, bis man angemeldet und freigeschaltet ist.
+const invitedTo = () => route().match(/^verabredung\/([\w-]+)$/)?.[1];
+async function openMeetupLink() {
+  const id = invitedTo();
+  if (!id) return;
+  history.replaceState(null, '', '#feed'); render();
+  await refreshMeetups();
+  const m = state.meetups.find(x => x.id === id);
+  if (m && comingMeetups([m]).length) meetupDetails(id, true);
+  else notice(state.meetupsBlocked ? 'Laufverabredungen sind noch nicht freigeschaltet.' : 'Diese Verabredung ist vorbei oder wurde abgesagt.', true);
 }
 
 // ---------- Trainingsplan ----------
@@ -1183,7 +1322,7 @@ let joining = null;                   // läuft gerade eine Anmeldung samt Anfra
 function viewGate() {
   const mail = (label = 'E-Mail') => `<label>${label}<input type="email" name="email" autocomplete="username" value="${esc(typedMail)}" required></label>`;
   const page = {
-    login: `<h1>Anmelden</h1><form id="gateForm" class="form">${mail()}
+    login: `<h1>Anmelden</h1>${invitedTo() ? '<p class="muted">Du bist zu einem Lauf eingeladen. Melde dich an, dann kannst du zusagen.</p>' : ''}<form id="gateForm" class="form">${mail()}
         <label>Passwort<input type="password" name="password" autocomplete="current-password" required></label>
         <button class="primary">Anmelden</button></form>
       <div class="gatelinks"><button class="link" data-gate="reset">Passwort vergessen?</button><button class="link" data-gate="join">Eingeladen? Konto anlegen</button></div>`,
@@ -1280,7 +1419,7 @@ async function shareText(text, url, copied) {
   await navigator.clipboard.writeText(`${text} ${url}`); notice(copied);
 }
 
-// Zurück in der App: Admins sehen neue Anfragen, Wartende ihre Freischaltung, beides ohne Neuladen
+// Zurück in der App: Alle sehen neue Zusagen, Admins neue Anfragen, Wartende ihre Freischaltung, alles ohne Neuladen
 let checking = false;
 document.addEventListener('visibilitychange', async () => {
   const { user, store } = state;
@@ -1288,8 +1427,7 @@ document.addEventListener('visibilitychange', async () => {
   checking = true;
   try {
     if (!state.allowed) { await enter(); return; }
-    if (!state.admin) return;
-    await loadRequests();
+    await Promise.all([refreshMeetups(), loadRequests()]);
     // Nur die Anfragen auffrischen: Eingaben und offene Dialoge bleiben, und kein Knopf zeigt auf eine erledigte Anfrage
     if (state.user === user && $('#requests')) { $('#requests').innerHTML = requestHint(); bindRequests(); }
   } catch (e) { console.warn('Nachladen', e); } finally { checking = false; }
@@ -1424,7 +1562,7 @@ function bindGarmin() {
 document.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => { location.hash = b.dataset.nav; });
 $('#addRun').onclick = () => manualDialog();
 $('#close').onclick = closeModal;
-addEventListener('hashchange', () => { openInvitation(); render(); scrollTo(0, 0); });
+addEventListener('hashchange', () => { openInvitation(); render(); scrollTo(0, 0); if (state.allowed) guarded(openMeetupLink); });
 
 // Einladungslink: gleich zum Konto-Anlegen
 function openInvitation() {
@@ -1443,7 +1581,7 @@ async function enter() {
     if (access.name) { await store.setProfile(access.name); await reload(); notice(`Willkommen im Rudel, ${access.name}!`); }
     else { location.hash = 'konto'; notice('Willkommen! Bitte zuerst einen Anzeigenamen festlegen.'); }
   }
-  await openShared();
+  await openShared(); await openMeetupLink();
   return true;
 }
 
