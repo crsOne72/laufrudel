@@ -15,7 +15,7 @@ import {
   typedDuration, typedSeconds, likelyTwin, knownRun, authMessage,
   iso, cleanComment, groupReactions, likedBy, COMMENT_MAX,
   EFFORTS, cleanMeetup, meetupStart, meetupTitle, meetupTime, comingMeetups, nextWeekday, meetupInvite,
-  recapWeek, packWeek, recapChallenges
+  recapWeek, packWeek, recapChallenges, withPack, wolfForm, wolfRanking, WOLF_FORMS, WOLF_MAX
 } from './model.js';
 
 const $ = s => document.querySelector(s);
@@ -26,10 +26,11 @@ const app = $('#app'), modal = $('#modal');
 // weekRuns: Läufe aller Mitglieder in dieser und den vier Wochen davor (Wochenübersicht, Rudel)
 // plan: eigener Trainingsplan · planRuns: eigene Läufe seit Planbeginn · planBlocked: Regeln noch ohne `plans`
 // races: Rennkalender des Rudels · racesBlocked: Regeln noch ohne `races`
-// meetups: Laufverabredungen ab gestern (wegen später Läufe über Mitternacht) · meetupsBlocked: Regeln noch ohne `meetups`
-// admin: darf freischalten · requests: offene Beitrittsanfragen (nur für Admins)
+// meetups: Laufverabredungen seit Beginn der letzten Woche (für den Wolf der Woche) · meetupsBlocked: Regeln noch ohne `meetups`
+// admin: ist Leitwolf, darf freischalten · requests: offene Beitrittsanfragen (nur für Leitwölfe)
+// leads: UIDs aller Leitwölfe · leadsBlocked: Regeln noch ohne diese Rolle · wolf: Wolf der Woche mit Punkten
 // myRuns: alle eigenen Läufe für die Analytik, erst beim Öffnen geladen (null = noch nicht)
-const state = { store: null, user: null, allowed: false, profiles: {}, runs: [], challengeRuns: [], weekRuns: [], challenges: [], myRuns: null, plan: null, planRuns: [], planBlocked: false, races: [], racesBlocked: false, meetups: [], meetupsBlocked: false, admin: false, requests: [] };
+const state = { store: null, user: null, allowed: false, profiles: {}, runs: [], challengeRuns: [], weekRuns: [], challenges: [], myRuns: null, plan: null, planRuns: [], planBlocked: false, races: [], racesBlocked: false, meetups: [], meetupsBlocked: false, admin: false, requests: [], leads: [], leadsBlocked: false, wolf: null };
 // Likes und Kommentare je Lauf, nur für die sichtbaren Karten geladen. `turn` zählt eigene Änderungen und
 // Neuladen, damit eine ältere Antwort nichts Neueres überschreibt. blocked: Regeln noch ohne Reaktionen
 const reactions = { byRun: new Map(), fresh: new Set(), turn: 0, blocked: false };
@@ -58,6 +59,7 @@ const ICONS = {
   trophy: 'M7 3H17V9C17 17 7 17 7 9ZM7 5H3V7Q3 12 8 12M17 5H21V7Q21 12 16 12M12 15V20M7 21H17',
   plus: 'M12 5V19M5 12H19', down: 'm6 9 6 6 6-6', pulse: 'M2 12H7L10 3L14 21L17 12H22',
   filter: 'M3 7H8M12 7H21M3 17H13M17 17H21M8 5H12V9H8ZM13 15H17V19H13Z',
+  crown: 'M4 18H20M4 14 3 6 8.5 10 12 4 15.5 10 21 6 20 14Z',
   flag: 'M5 21V4H20L16.5 9 20 14H5', people: 'M16 21V19Q16 15 12 15H6Q2 15 2 19V21M13 7A4 4 0 1 1 5 7A4 4 0 1 1 13 7M17 3Q23 7 17 11M19 15Q22 16 22 21',
   edit: 'M4 20H8L20 8L16 4L4 16ZM13 7L17 11', check: 'm5 12 5 5L20 7', calendar: 'M4 5H20V21H4ZM4 10H20M8 3V7M16 3V7', sync: 'M20 11A8 8 0 0 0 5 8M4 4V8H8M4 13A8 8 0 0 0 19 16M20 20V16H16'
 };
@@ -67,6 +69,12 @@ const n1 = n => km(+n.toFixed(1));
 const tint = uid => [...String(uid)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 6;
 const avatar = uid => `<span class="avatar a${tint(uid)}" aria-hidden="true">${esc(initials(state.profiles[uid]?.name))}</span>`;
 const you = uid => uid === state.user?.uid ? ' (du)' : '';
+// Abzeichen hinter dem Namen: Leitwolf (Rolle) und Wolf der Woche (sportlicher Titel)
+const titles = uid => {
+  const form = wolfForm(state.profiles[uid]);
+  return `${state.leads.includes(uid) ? `<i class="title lead">${icon('crown')}${form.lead}</i>` : ''}${state.wolf?.uid === uid ? `<i class="title">${icon('trophy')}${form.week}</i>` : ''}`;
+};
+const who = uid => `<span class="who"><b>${esc(nameOf(uid))}${you(uid)}</b>${titles(uid)}</span>`;
 const meter = (share, cls = '') => `<span class="meter ${cls}"><i style="width:${(Math.min(1, share) * 100).toFixed(1)}%"></i></span>`;
 const banner = (title, text, actions = '') => `<section class="hero slim"><div><h1><i class="slash"></i>${title}</h1><p>${text}</p></div>${actions ? `<div class="actions">${actions}</div>` : ''}</section>`;
 
@@ -88,23 +96,27 @@ async function loadRaces() {
 async function loadMeetups() {
   const { user } = state;
   let meetups = [], blocked = false;
-  try { meetups = await state.store.meetups(add(today(), -1)); } catch (e) { if (e.code !== 'permission-denied') throw e; blocked = true; }
+  try { meetups = await state.store.meetups(add(monday(today()), -7)); } catch (e) { if (e.code !== 'permission-denied') throw e; blocked = true; }
   if (state.user === user) Object.assign(state, { meetups, meetupsBlocked: blocked });
 }
 
-// Ohne die neuen Regeln gibt es keine Anfragen, der Rest läuft weiter
+// Wer leitet das Rudel, und welche Anfragen warten? Ohne die neuen Regeln läuft der Rest weiter
 async function loadRequests() {
-  let requests = [];
+  const { user, store } = state;
+  let leads, blocked = false, requests = [];
+  try { leads = await store.leads(); } catch (e) { if (e.code !== 'permission-denied') throw e; blocked = true; }
+  if (state.user !== user) return;
+  Object.assign(state, blocked ? { leads: state.admin ? [user.uid] : [] } : { leads, admin: leads.includes(user.uid) }, { leadsBlocked: blocked });
   if (state.admin) try { requests = await state.store.requests(); } catch (e) { if (e.code !== 'permission-denied') throw e; }
-  state.requests = requests.sort((a, b) => a.created.localeCompare(b.created));
+  if (state.user === user) state.requests = requests.sort((a, b) => a.created.localeCompare(b.created));
 }
 
 async function reload() {
   const week = monday(today());
-  const [profiles, runs, challenges, weekRuns] = await Promise.all([
+  const [profiles, runs, saved, weekRuns] = await Promise.all([
     state.store.profiles(), state.store.runs(), state.store.challenges(), state.store.runsBetween(add(week, -28), add(week, 6)), loadPlan(), loadRaces(), loadMeetups(), loadRequests()
   ]);
-  const span = challengeSpan(challenges);
+  const challenges = withPack(saved, Object.keys(profiles)), span = challengeSpan(challenges);
   const challengeRuns = span ? await state.store.runsBetween(span.from, span.to) : [];
   reactions.fresh.clear(); reactions.turn++;
   Object.assign(state, { profiles, runs: runs.sort(byNewest), challengeRuns, weekRuns, challenges, myRuns: null });
@@ -122,6 +134,7 @@ function render() {
     b.dataset.nav === r ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
   });
   const member = !!(state.user && state.allowed);
+  state.wolf = member && wolfStanding(add(monday(today()), -7))[0] || null;
   document.body.classList.toggle('guest', !member);
   $('.account').innerHTML = member ? avatar(state.user.uid) + icon('down') : '';
   $('#mode').textContent = state.store?.mode === 'cloud' ? 'Rudel-Modus (Firebase)' : 'Probemodus: nur dieser Browser';
@@ -147,7 +160,7 @@ function runCard(r) {
   const map = trackMap(r);
   const metric = (label, value, unit = '') => `<div><small>${label}</small><b>${value}${unit ? ` <span>${unit}</span>` : ''}</b></div>`;
   return `<li class="run panel${map ? ' mapped' : ''}">
-    <div class="between"><div class="person">${avatar(r.owner)}<div><b>${esc(nameOf(r.owner))}${you(r.owner)}</b>
+    <div class="between"><div class="person">${avatar(r.owner)}<div>${who(r.owner)}
       <span class="small">${dayName(r.date)} · ${esc(r.source)}${r.edited ? ' · <span title="nachträglich korrigiert">bearbeitet</span>' : ''}</span></div></div>
       ${isMine(r) ? `<button class="iconbtn" data-edit-run="${esc(r.id)}" aria-label="Lauf bearbeiten oder löschen" title="Bearbeiten oder löschen">${icon('edit')}</button>` : ''}</div>
     <h3>${esc(runTitle(r))}</h3>
@@ -252,7 +265,7 @@ function commentDialog(r) {
 }
 
 const rulesHint = () => {
-  const missing = [reactions.blocked && 'Likes, Kommentare und eigene Lauftitel', state.meetupsBlocked && 'Laufverabredungen'].filter(Boolean);
+  const missing = [reactions.blocked && 'Likes, Kommentare und eigene Lauftitel', state.meetupsBlocked && 'Laufverabredungen', state.leadsBlocked && 'Leitwolf-Rolle und Rudel-Challenges'].filter(Boolean);
   return missing.length && state.admin ? `<p class="warn first">${missing.join(' sowie ')} sind noch nicht freigeschaltet. Dafür müssen die aktuellen <a href="https://github.com/crsOne72/laufrudel/blob/main/firestore.rules" target="_blank" rel="noopener">Firestore-Regeln</a> einmal in der Firebase-Konsole veröffentlicht werden.</p>` : '';
 };
 
@@ -282,7 +295,7 @@ function roster() {
   const week = monday(today()), sums = Object.fromEntries(Object.keys(state.profiles).map(uid => [uid, 0]));
   for (const r of state.weekRuns) if (monday(r.date) === week) sums[r.owner] = (sums[r.owner] || 0) + r.km;
   return `<ul class="panel roster">${Object.entries(sums).sort((a, b) => b[1] - a[1] || nameOf(a[0]).localeCompare(nameOf(b[0]), 'de'))
-    .map(([uid, sum]) => `<li class="between"><div class="person">${avatar(uid)}<b>${esc(nameOf(uid))}${you(uid)}</b></div><b>${n1(sum)} km</b></li>`).join('')}</ul>`;
+    .map(([uid, sum]) => `<li class="between"><div class="person">${avatar(uid)}${who(uid)}</div><b>${n1(sum)} km</b></li>`).join('')}</ul>`;
 }
 
 function viewFeed() {
@@ -303,7 +316,7 @@ function viewFeed() {
         ${runs.length ? `<ul class="feed">${runs.slice(0, feed.limit).map(runCard).join('')}</ul>`
           : `<p class="panel empty">${state.runs.length ? 'Keine Läufe in dieser Auswahl.' : 'Noch keine Läufe. Trag deinen ersten Lauf ein, von Hand, per Screenshot aus deiner Lauf-App oder als Datei.'}</p>`}
         ${runs.length > feed.limit ? '<button class="secondary wide" id="moreRuns">Weitere Läufe anzeigen</button>' : ''}</section>
-      <section class="col-roster"><div class="sectionhead"><h2>${icon('people')}Dein Rudel</h2><small>Diese Woche</small></div>${roster()}
+      <section class="col-roster"><div class="sectionhead"><h2>${icon('people')}Dein Rudel</h2><small>Diese Woche</small></div>${dateOf(today()).getDay() === 1 ? '' : wolfPanel()}${roster()}
         <button class="secondary wide recapopen" data-recap>${icon('image')}Wochenrückblick teilen</button></section>
     </div>`;
   if ($('#garminSync')) $('#garminSync').onclick = () => guarded(() => syncGarmin());
@@ -317,6 +330,7 @@ function viewFeed() {
   };
   app.querySelectorAll('[data-edit-run]').forEach(b => b.onclick = () => { const r = state.runs.find(x => x.id === b.dataset.editRun && isMine(x)); if (r) editDialog(r); });
   app.querySelectorAll('[data-recap]').forEach(b => b.onclick = () => guarded(recapDialog));
+  app.querySelectorAll('[data-wolf]').forEach(b => b.onclick = () => wolfDialog(state.wolf ? add(monday(today()), -7) : monday(today())));
   drawMeetups(); bindChallenges(); bindRaces(); bindReactions(runs.slice(0, feed.limit));
 }
 
@@ -637,7 +651,8 @@ async function trackSource(wanted, total, progress) {
   };
 }
 
-const byStart = (a, b) => a.from.localeCompare(b.from) || a.title.localeCompare(b.title, 'de');
+// Rudel-Challenges stehen immer vorn
+const byStart = (a, b) => !!b.pack - !!a.pack || a.from.localeCompare(b.from) || a.title.localeCompare(b.title, 'de');
 const isIn = c => c.participants.includes(state.user.uid);
 
 // Abzeichen: Zahl und Farbe ergeben sich aus Art und Ziel der Challenge
@@ -665,7 +680,7 @@ function challengeCard(c) {
   const team = c.participants.slice(0, 5), more = c.participants.length - team.length;
   return `<article class="panel challenge k-${c.kind}">
     ${badge(c)}
-    <div class="ctitle"><button data-open-ch="${esc(c.id)}">${esc(c.title)}</button><span class="small">${KINDS[c.kind].label}${c.minKm ? ` ab ${km(+c.minKm.toFixed(1))} km` : ''}</span></div>
+    <div class="ctitle">${c.pack ? '<i class="tag now">Rudel-Challenge</i>' : ''}<button data-open-ch="${esc(c.id)}">${esc(c.title)}</button><span class="small">${KINDS[c.kind].label}${c.minKm ? ` ab ${km(+c.minKm.toFixed(1))} km` : ''}</span></div>
     <div class="between cprogress"><span><strong>${km(p.value)}</strong> / ${km(c.target)} ${unit}</span><b>${p.done && joined ? '✓ Geschafft' : Math.floor(p.share * 100) + ' %'}</b></div>
     ${meter(p.share)}
     <div class="between chfoot"><span class="stack" role="img" aria-label="${c.participants.length} dabei">${team.map(avatar).join('')}${more > 0 ? `<small>+${more}</small>` : ''}</span>
@@ -687,11 +702,12 @@ function challengeDetails(c) {
   const rows = progress(c, state.challengeRuns).map(p => `<li><div class="between"><div class="person">${avatar(p.uid)}<b>${esc(nameOf(p.uid))}${you(p.uid)}${p.done ? ' ✓' : ''}</b></div>
     <small>${km(p.value)} / ${km(c.target)} ${unit}</small></div>${meter(p.share)}</li>`).join('');
   openModal(c.title, `<div class="chhead">${badge(c)}<div><b>${km(c.target)} ${unit}${c.minKm ? ` ab ${km(c.minKm)} km` : ''}</b>
-      <span class="small">${longDate(c.from)} – ${longDate(c.to)}<br>${phaseText(c)} · von ${esc(nameOf(c.owner))}</span></div></div>
+      <span class="small">${longDate(c.from)} – ${longDate(c.to)}<br>${phaseText(c)} · ${c.pack ? 'ausgerufen von' : 'von'} ${esc(nameOf(c.owner))}</span></div></div>
+    ${c.pack ? '<p class="small">Rudel-Challenge: Alle sind automatisch dabei.</p>' : ''}
     ${c.description ? `<p>${esc(c.description)}</p>` : ''}
     <h3>Fortschritt im Rudel</h3><ul class="progress k-${c.kind}">${rows || '<li class="muted">Noch niemand dabei.</li>'}</ul>
     <div class="actions">${joined ? '' : '<button class="primary" id="chJoin">Mitmachen</button>'}
-      ${isMine(c) ? '<button class="danger" id="chDelete">Challenge löschen</button>' : joined ? '<button class="secondary" id="chLeave">Aussteigen</button>' : ''}</div>`);
+      ${isMine(c) || (c.pack && state.admin) ? '<button class="danger" id="chDelete">Challenge löschen</button>' : joined && !c.pack ? '<button class="secondary" id="chLeave">Aussteigen</button>' : ''}</div>`);
   if ($('#chJoin')) $('#chJoin').onclick = () => participate(c, true);
   if ($('#chLeave')) $('#chLeave').onclick = () => participate(c, false);
   if ($('#chDelete')) $('#chDelete').onclick = () => guarded(async () => {
@@ -722,13 +738,14 @@ function challengeDialog() {
     <label>Von<input type="date" name="from" value="${today()}" required></label>
     <label>Bis<input type="date" name="to" value="${add(today(), 30)}" required></label>
     <label>Beschreibung<textarea name="description" maxlength="500" rows="3"></textarea></label>
+    ${state.admin && !state.leadsBlocked ? '<label class="check"><input type="checkbox" name="pack" value="1"><span><b>Als Rudel-Challenge ausrufen</b><small>Alle sind automatisch dabei, auch wer später dazukommt.</small></span></label>' : ''}
     <button class="primary">Anlegen</button></form>`);
   $('#chForm').onsubmit = e => {
     e.preventDefault();
     guarded(async () => {
       const f = Object.fromEntries(new FormData(e.target));
       const c = cleanChallenge({ ...f, target: f.target.replace(',', '.'), minKm: (f.minKm || '0').replace(',', '.'), owner: state.user.uid, participants: [state.user.uid] });
-      await state.store.saveChallenge(c); closeModal(); notice('Challenge angelegt.'); await reload();
+      await state.store.saveChallenge(c); closeModal(); notice(c.pack ? 'Rudel-Challenge ausgerufen. Alle sind dabei!' : 'Challenge angelegt.'); await reload();
     });
   };
 }
@@ -753,21 +770,24 @@ const loadRecapImages = () => recapImages ||= (async () => {
 // Frisch laden: Die App kann seit Tagen offen sein, und das Bild soll auch die neuesten Läufe der anderen zeigen
 async function loadRecap() {
   const now = monday(today()), last = add(now, -7), { store } = state;
-  const [profiles, challenges] = await Promise.all([store.profiles(), store.challenges()]);
-  const running = challenges.filter(c => c.from <= add(now, 6) && c.to >= last);
-  const runs = await store.runsBetween(running.reduce((from, c) => c.from < from ? c.from : from, last), add(now, 6));
-  return { now, last, profiles, challenges: running, runs };
+  const [profiles, challenges, meetups] = await Promise.all([store.profiles(), store.challenges(), state.meetupsBlocked ? [] : store.meetups(last)]);
+  const running = withPack(challenges, Object.keys(profiles)).filter(c => c.from <= add(now, 6) && c.to >= last);
+  const runs = await store.runsBetween(running.reduce((from, c) => c.from < from ? c.from : from, add(last, -7)), add(now, 6));
+  return { now, last, profiles, challenges: running, runs, meetups };
 }
 
 // Fertige Texte für das Bild, höchstens zwei Challenges mit den besten fünf bzw. je drei
 const ONE = { count: 'Lauf', months: 'Monat' }; // Einzahl zu KINDS
-function recapContent({ now, profiles, challenges, runs }, week) {
+function recapContent({ now, profiles, challenges, runs, meetups }, week) {
   const w = packWeek(runs, week), l = w.longest, who = uid => profiles[uid]?.name || 'Unbekannt';
   const list = recapChallenges(challenges, runs, week).slice(0, 2), top = list.length > 1 ? 3 : 5;
+  const uids = Object.keys(profiles), wolf = uids.length > 1 && wolfRanking(runs, meetups, week, uids)[0];
+  const badge = uid => ({ name: who(uid), initials: initials(profiles[uid]?.name), tint: tint(uid) });
   return {
     eyebrow: week === now && dateOf(today()).getDay() ? 'Unsere Woche bisher' : 'Unsere Woche', date: weekRange(week), km: n1(w.km),
     stats: [[String(w.runs), w.runs === 1 ? 'Lauf' : 'Läufe'], [String(w.runners), w.runners === 1 ? 'Person' : 'Leute'], ...(w.duration ? [[clock(w.duration), 'Laufzeit']] : [])],
-    longest: { name: who(l.owner), initials: initials(profiles[l.owner]?.name), tint: tint(l.owner), km: `${n1(l.km)} km`, detail: fmtDate(l.date, { weekday: 'long' }) },
+    wolf: wolf && { ...badge(wolf.uid), value: points(wolf.total), label: `${wolfForm(profiles[wolf.uid]).week}${week === now ? ' · Zwischenstand' : ''}` },
+    longest: { ...badge(l.owner), value: `${n1(l.km)} km`, label: `Längster Lauf · ${fmtDate(l.date, { weekday: 'long' })}` },
     challenges: list.map(({ challenge: c, standing }) => ({
       title: c.title, kind: c.kind, detail: `Challenge-Stand · Ziel: ${km(c.target)} ${KINDS[c.kind].unit} · bis ${longDate(c.to)}`,
       rows: standing.slice(0, top).map(p => ({ name: who(p.uid), share: p.share, value: `${km(p.value)} ${p.value === 1 && ONE[c.kind] || KINDS[c.kind].unit}${p.done ? ' ✓' : ''}` })),
@@ -805,7 +825,7 @@ async function showRecap(data, week) {
   if (!mark.isConnected || !modal.open) return;
   const file = new File([blob], `Laufrudel Woche ${week}.png`, { type: 'image/png' }), url = URL.createObjectURL(blob);
   const image = new Image(canvas.width, canvas.height);
-  image.src = url; image.alt = `${content.eyebrow}, ${content.date}: ${content.km} km gemeinsam. Längster Lauf: ${content.longest.name}, ${content.longest.km}.`
+  image.src = url; image.alt = `${content.eyebrow}, ${content.date}: ${content.km} km gemeinsam.${[content.wolf, content.longest].filter(Boolean).map(x => ` ${x.label}: ${x.name}, ${x.value}.`).join('')}`
     + content.challenges.map(c => ` ${c.title}: ${c.rows.map(r => `${r.name} ${r.value}`).join(', ')}.`).join('');
   $('.recapimage').replaceChildren(image);
   URL.revokeObjectURL(recapUrl); recapUrl = url;
@@ -814,6 +834,39 @@ async function showRecap(data, week) {
     <a class="button ${canShare || canCopy ? 'secondary' : 'primary'}" href="${url}" download="${esc(file.name)}">Bild speichern</a>`;
   if (canShare) $('#recapShare').onclick = () => guarded(async () => { try { await navigator.share({ files: [file] }); } catch (e) { if (e.name !== 'AbortError') throw e; } });
   if (canCopy) $('#recapCopy').onclick = () => guarded(async () => { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); notice('Bild kopiert. Füg es in WhatsApp in eure Gruppe ein.'); });
+}
+
+// ---------- Wolf der Woche ----------
+// Der Titel gehört ab Montag der Person mit den meisten Punkten der Vorwoche. Gespeichert wird nichts,
+// deshalb zählen auch nachgetragene Läufe. Allein im Rudel gibt es keinen Titel.
+const points = n => `${n} ${n === 1 ? 'Punkt' : 'Punkte'}`;
+function wolfStanding(week) {
+  const uids = Object.keys(state.profiles);
+  return uids.length > 1 ? wolfRanking(state.weekRuns, state.meetups, week, uids) : [];
+}
+
+function wolfPanel() {
+  if (Object.keys(state.profiles).length < 2) return '';
+  const w = state.wolf;
+  return `<button class="panel nexttraining wolfpanel" data-wolf>${w ? avatar(w.uid) : `<span class="daymark recapmark">${icon('trophy')}</span>`}
+    <span><small>${w ? wolfForm(state.profiles[w.uid]).week : 'Wolf der Woche'}</small><b>${w ? esc(nameOf(w.uid)) + you(w.uid) : 'Der Titel ist noch frei'}</b></span><span class="more">${w ? points(w.total) : 'Ansehen'}</span></button>`;
+}
+
+function wolfDialog(week) {
+  const now = monday(today()), last = add(now, -7), rows = wolfStanding(week);
+  const choice = (key, label) => `<button class="secondary" data-week="${key}" aria-pressed="${key === week}">${label}</button>`;
+  const max = Object.values(WOLF_MAX).reduce((a, b) => a + b), parts = { km: 'Kilometer', days: 'Lauftage', together: 'gemeinsam', growth: 'Steigerung' };
+  openModal('Wolf der Woche', `<div class="choices recapweeks">${choice(last, 'Letzte Woche')}${choice(now, 'Diese Woche')}</div>
+    <p class="small">${weekRange(week)}${week === now ? '. Zwischenstand, der Titel wird am Montag vergeben.' : ''}</p>
+    ${rows.length ? `<ol class="progress wolfrows">${rows.map(r => `<li><div class="between"><div class="person">${avatar(r.uid)}<b>${esc(nameOf(r.uid))}${you(r.uid)}</b></div><b>${points(r.total)}</b></div>
+      ${meter(r.total / max)}<small>${Object.entries(parts).filter(([k]) => r.points[k]).map(([k, label]) => `${r.points[k]} ${label}`).join(' + ')}</small></li>`).join('')}</ol>`
+      : '<p class="empty">In dieser Woche ist noch niemand gelaufen.</p>'}
+    <details class="helper"><summary>So werden die Punkte gezählt</summary><ul class="rules">
+      <li><b>Kilometer:</b> 1 Punkt je km, höchstens ${WOLF_MAX.km}</li><li><b>Lauftage:</b> 5 Punkte je Tag, höchstens ${WOLF_MAX.days}</li>
+      <li><b>Gemeinsam laufen:</b> 10 Punkte je Tag mit einer Verabredung in der App, zu der mindestens zwei zugesagt haben und gelaufen sind, höchstens ${WOLF_MAX.together}</li>
+      <li><b>Steigerung:</b> 1 Punkt je Prozent mehr Kilometer als in deiner Vorwoche, höchstens ${WOLF_MAX.growth}. Zählt ab 5 km in der Vorwoche.</li></ul>
+      <p class="small">Die Obergrenzen sorgen dafür, dass Ruhetage nichts kosten und sich niemand übernehmen muss.</p></details>`);
+  $('#body').querySelectorAll('[data-week]').forEach(b => b.onclick = () => { wolfDialog(b.dataset.week); $(`#body [data-week="${b.dataset.week}"]`).focus(); });
 }
 
 // ---------- Laufverabredungen ----------
@@ -954,7 +1007,7 @@ const sessionDay = date => date === today() ? 'Heute' : date === add(today(), 1)
 const countdown = date => { const n = Math.round((dateOf(date) - dateOf(today())) / 864e5); return n > 1 ? `Noch ${n} Tage` : n === 1 ? 'Morgen ist es so weit' : n === 0 ? 'Heute ist es so weit' : 'Der Zieltag ist vorbei'; };
 
 // Übersicht: nächste Trainingseinheit und nächstes Rennen nebeneinander
-const upNext = () => { const items = nextTraining() + nextRaceHint() + recapHint(); return items && `<div class="upnext">${items}</div>`; };
+const upNext = () => { const items = (dateOf(today()).getDay() === 1 ? wolfPanel() : '') + nextTraining() + nextRaceHint() + recapHint(); return items && `<div class="upnext">${items}</div>`; };
 
 // Hinweis auf die nächste Einheit in der Übersicht
 function nextTraining() {
@@ -1384,15 +1437,18 @@ function viewAccount() {
   app.innerHTML = `<section class="card narrow"><h1>Konto</h1>
     <div class="person">${avatar(state.user.uid)}<b>${esc(name || 'Noch ohne Namen')}</b></div>
     <p class="muted">${s.mode === 'cloud' ? `Angemeldet als ${esc(state.user.email)}` : 'Probemodus: Deine Daten bleiben nur in diesem Browser. Für das gemeinsame Rudel wird Firebase eingerichtet (siehe README).'}</p>
-    <form id="profile" class="form"><label>Anzeigename im Rudel<input name="name" maxlength="40" value="${esc(name)}" required></label><button class="primary">Speichern</button></form>
+    <form id="profile" class="form"><label>Anzeigename im Rudel<input name="name" maxlength="40" value="${esc(name)}" required></label>
+      ${s.mode === 'cloud' && !state.leadsBlocked ? `<label>So heißen deine Titel<select name="form">${Object.entries(WOLF_FORMS).map(([k, f]) => `<option value="${k}"${f === wolfForm(state.profiles[state.user.uid]) ? ' selected' : ''}>${f.lead}, ${f.week}</option>`).join('')}</select></label>` : ''}
+      <button class="primary">Speichern</button></form>
     ${trialHint()}
+    ${leadSection()}
     ${inviteSection()}
     ${installSection()}
     ${garminSection()}
     ${s.mode === 'local' ? '<button class="secondary" id="export">Daten als JSON sichern</button>' : '<button class="secondary" id="out">Abmelden</button>'}
   </section>`;
-  $('#profile').onsubmit = e => { e.preventDefault(); guarded(async () => { const n = new FormData(e.target).get('name').trim(); if (!n) throw Error('Bitte einen Namen angeben.'); await s.setProfile(n); notice('Gespeichert.'); await reload(); }); };
-  bindGarmin(); bindTrial(); bindRequests(); bindInstall();
+  $('#profile').onsubmit = e => { e.preventDefault(); guarded(async () => { const f = new FormData(e.target), n = f.get('name').trim(); if (!n) throw Error('Bitte einen Namen angeben.'); await s.setProfile({ name: n, form: f.get('form') === 'woelfin' ? 'woelfin' : undefined }); notice('Gespeichert.'); await reload(); }); };
+  bindGarmin(); bindTrial(); bindRequests(); bindInstall(); bindLead();
   if ($('#invite')) $('#invite').onclick = () => guarded(invite);
   if ($('#installHelp')) $('#installHelp').onclick = appHelpDialog;
   if ($('#out')) $('#out').onclick = () => guarded(() => s.logout());
@@ -1421,7 +1477,7 @@ function viewGate() {
       <p class="muted">Nichts angekommen? Sieh im Spam-Ordner nach und prüf die Adresse auf Tippfehler.</p>
       <button class="primary wide" data-gate="login">Zum Anmelden</button>
       <div class="gatelinks"><button class="link" data-gate="reset">Adresse ändern oder noch einmal schicken</button></div>`,
-    join: `<h1>Ins Rudel kommen</h1><p class="muted">Laufrudel ist ein geschlossener Kreis. Leg dein Konto an, danach schaltet Christian dich frei.</p>
+    join: `<h1>Ins Rudel kommen</h1><p class="muted">Laufrudel ist ein geschlossener Kreis. Leg dein Konto an, danach schaltet dich die Leitung des Rudels frei.</p>
       <form id="gateForm" class="form"><label>Dein Name im Rudel<input name="name" maxlength="40" autocomplete="name" required></label>${mail()}
         <label>Passwort wählen<input type="password" name="password" autocomplete="new-password" minlength="6" required><small>Mindestens 6 Zeichen.</small></label>
         <button class="primary">Konto anlegen</button></form>
@@ -1465,16 +1521,16 @@ async function viewWaiting() {
   try { request = await state.store.myRequest(); } catch (e) { console.error(e); blocked = e.code === 'permission-denied'; }
   if (state.user?.uid !== uid || state.allowed) return; // inzwischen ab- oder freigemeldet
   app.innerHTML = `${welcome}<section class="card narrow">${request
-    ? `<h1>Fast geschafft, ${esc(request.name)}</h1><p>Deine Anfrage ist da. Christian sieht sie aber erst beim nächsten Öffnen der App. Am schnellsten geht es, wenn du kurz Bescheid gibst. Danach geht es hier direkt los.</p>`
-    : blocked ? `<h1>Noch nicht freigeschaltet</h1><p>Dein Konto ist angelegt, aber noch nicht im Rudel. Schick diese Kennung an Christian:</p><p><code>${esc(uid)}</code></p>`
-      : `<h1>Noch nicht freigeschaltet</h1><p>Schick Christian eine Anfrage, dann kann er dich ins Rudel lassen.</p>
+    ? `<h1>Fast geschafft, ${esc(request.name)}</h1><p>Deine Anfrage ist da. Die Leitung des Rudels sieht sie aber erst beim nächsten Öffnen der App. Am schnellsten geht es, wenn du der Person, die dich eingeladen hat, kurz Bescheid gibst. Danach geht es hier direkt los.</p>`
+    : blocked ? `<h1>Noch nicht freigeschaltet</h1><p>Dein Konto ist angelegt, aber noch nicht im Rudel. Schick diese Kennung an die Person, die dich eingeladen hat:</p><p><code>${esc(uid)}</code></p>`
+      : `<h1>Noch nicht freigeschaltet</h1><p>Schick eine Anfrage, dann kann dich die Leitung des Rudels hereinlassen.</p>
         <form id="askForm" class="form"><label>Dein Name im Rudel<input name="name" maxlength="40" autocomplete="name" required></label><button class="primary">Anfrage schicken</button></form>`}
-    ${request || blocked ? `<button class="primary wide" id="tell">${icon('share')}Christian Bescheid geben</button>` : ''}
+    ${request || blocked ? `<button class="primary wide" id="tell">${icon('share')}Bescheid geben</button>` : ''}
     <div class="actions waitfoot"><button class="secondary" id="recheck">Nochmal prüfen</button><button class="secondary" id="out">Abmelden</button></div></section>`;
   $('#out').onclick = () => guarded(() => state.store.logout());
   if ($('#tell')) $('#tell').onclick = () => guarded(() => shareText(
-    `Hallo Christian, ich habe mir ein Konto im Laufrudel angelegt (${request ? `${request.name}, ` : ''}${state.user.email}). Schaltest du mich frei?${request ? '' : ` Meine Kennung: ${uid}`}`,
-    location.origin + location.pathname, 'Nachricht kopiert. Füg sie in einen Chat mit Christian ein.'));
+    `Hallo, ich habe mir ein Konto im Laufrudel angelegt (${request ? `${request.name}, ` : ''}${state.user.email}). Schaltest du mich frei?${request ? '' : ` Meine Kennung: ${uid}`}`,
+    location.origin + location.pathname, 'Nachricht kopiert. Füg sie in einen Chat mit der Person ein, die dich eingeladen hat.'));
   $('#recheck').onclick = () => guarded(async () => { if (!await enter()) notice('Noch nicht freigeschaltet.'); });
   if ($('#askForm')) $('#askForm').onsubmit = e => {
     e.preventDefault(); const name = new FormData(e.target).get('name').trim();
@@ -1493,6 +1549,39 @@ function bindRequests() {
   const act = (b, fn, text) => guarded(async () => { b.disabled = true; try { await fn(); notice(text); await reload(); } finally { b.disabled = false; } });
   app.querySelectorAll('[data-admit]').forEach(b => b.onclick = () => { const r = find(b.dataset.admit); act(b, () => state.store.admit(r), `${r.name} ist jetzt im Rudel.`); });
   app.querySelectorAll('[data-refuse]').forEach(b => b.onclick = () => { const r = find(b.dataset.refuse); if (confirm(`Anfrage von ${r.name} (${r.email}) ablehnen?`)) act(b, () => state.store.dropRequest(r.id), 'Anfrage abgelehnt.'); });
+}
+
+// Rudel leiten: Rolle teilen, weitergeben oder abgeben
+function leadSection() {
+  if (!state.admin || state.leadsBlocked) return '';
+  const me = state.user.uid, others = state.leads.filter(uid => uid !== me);
+  const members = Object.keys(state.profiles).filter(uid => !state.leads.includes(uid)).sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'de'));
+  return `<h2>Dein Rudel leiten</h2><p class="titleline">${titles(me)}</p>
+    <p class="muted">Du schaltest neue Leute frei und rufst unter „Neue Challenge“ Rudel-Challenges aus.${others.length ? ` Mit dir leitet ${esc(new Intl.ListFormat('de').format(others.map(nameOf)))} das Rudel.` : ''}</p>
+    ${members.length ? `<form id="leadForm" class="form"><label>Wer soll das Rudel leiten?<select name="uid">${members.map(uid => `<option value="${esc(uid)}">${esc(nameOf(uid))}</option>`).join('')}</select></label>
+      <div class="actions"><button class="secondary" value="share">Rolle teilen</button><button class="secondary" value="pass">Rolle weitergeben</button></div></form>` : others.length ? '' : '<p class="small">Sobald jemand im Rudel ist, kannst du die Rolle hier teilen oder weitergeben.</p>'}
+    ${others.length ? '<button class="link" id="leadLeave">Meine Rolle abgeben</button>' : ''}`;
+}
+function bindLead() {
+  if ($('#leadForm')) $('#leadForm').onsubmit = e => {
+    e.preventDefault();
+    const uid = new FormData(e.target).get('uid'), name = nameOf(uid), keep = e.submitter?.value !== 'pass', buttons = e.target.querySelectorAll('button');
+    if (!confirm(keep ? `Rolle mit ${name} teilen? Zurücknehmen kannst du das in der App nicht, nur ${name} selbst kann die Rolle wieder abgeben.`
+      : `Rolle an ${name} weitergeben? Du kannst danach niemanden mehr freischalten und bekommst die Rolle nur von ${name} zurück.`)) return;
+    guarded(async () => {
+      buttons.forEach(b => { b.disabled = true; });
+      try { await state.store.passLead(uid, keep); } catch (err) {
+        throw ['permission-denied', 'not-found'].includes(err.code) ? Error(`Das hat nicht geklappt. Vielleicht hat ${name} keinen Zugang mehr.`) : err;
+      } finally { buttons.forEach(b => { b.disabled = false; }); }
+      notice(keep ? `${name} leitet das Rudel jetzt mit dir.` : `${name} leitet jetzt das Rudel.`); await reload();
+    });
+  };
+  if ($('#leadLeave')) $('#leadLeave').onclick = () => guarded(async () => {
+    if (!confirm('Deine Rolle abgeben? Du kannst danach niemanden mehr freischalten.')) return;
+    // Frisch nachsehen: Das Rudel soll nie ohne Leitung dastehen
+    if (!(await state.store.leads()).some(uid => uid !== state.user.uid)) { await reload(); throw Error('Außer dir leitet niemand mehr das Rudel. Gib die Rolle zuerst weiter.'); }
+    await state.store.leaveLead(); notice('Du hast die Rolle abgegeben.'); await reload();
+  });
 }
 
 const inviteSection = () => state.admin ? `<h2>Freunde einladen</h2>${requestBox()}
@@ -1666,7 +1755,7 @@ async function enter() {
   if (!access.allowed) return false;
   await reload();
   if (!state.profiles[user.uid]) {
-    if (access.name) { await store.setProfile(access.name); await reload(); notice(`Willkommen im Rudel, ${access.name}!`); }
+    if (access.name) { await store.setProfile({ name: access.name }); await reload(); notice(`Willkommen im Rudel, ${access.name}!`); }
     else { location.hash = 'konto'; notice('Willkommen! Bitte zuerst einen Anzeigenamen festlegen.'); }
   }
   await openShared(); await openMeetupLink();
@@ -1680,7 +1769,7 @@ guarded(async () => {
   openInvitation(); render();
   state.store = await createStore(config);
   state.store.onUser(user => guarded(async () => {
-    Object.assign(state, { user, allowed: false, admin: false, requests: [] });
+    Object.assign(state, { user, allowed: false, admin: false, requests: [], leads: [], leadsBlocked: false });
     Object.assign(reactions, { byRun: new Map(), fresh: new Set(), blocked: false }); reactions.turn++;
     garmin.setUser(user?.uid);
     if (user && joining) await joining.catch(() => {});

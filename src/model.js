@@ -402,7 +402,7 @@ export const KINDS = {
   count: { label: 'Anzahl Läufe', unit: 'Läufe' },
   months: { label: 'Monate mit Lauf', unit: 'Monate' }
 };
-const CHALLENGE_KEYS = ['id', 'owner', 'title', 'description', 'kind', 'target', 'minKm', 'from', 'to', 'participants', 'created'];
+const CHALLENGE_KEYS = ['id', 'owner', 'title', 'description', 'kind', 'target', 'minKm', 'from', 'to', 'participants', 'created', 'pack'];
 
 export function cleanChallenge(input) {
   const c = {};
@@ -417,8 +417,12 @@ export function cleanChallenge(input) {
   if (!(c.minKm >= 0 && c.minKm < 500)) throw Error('Mindestdistanz unplausibel.');
   if (!isIsoDate(c.from) || !isIsoDate(c.to) || c.to < c.from) throw Error('Bitte einen gültigen Zeitraum angeben.');
   c.participants = [...new Set(c.participants || [])];
+  if (c.pack) c.pack = true; else delete c.pack;
   return c;
 }
+
+// Bei Rudel-Challenges ist immer das ganze Rudel dabei, auch wer später dazukommt
+export const withPack = (challenges, uids) => challenges.map(c => c.pack ? { ...c, participants: [...uids] } : c);
 
 // Fortschritt je Teilnehmer, sortiert nach Wert
 export function progress(challenge, runs) {
@@ -482,6 +486,36 @@ export function recapChallenges(challenges, runs, week) {
   return challenges.filter(c => c.participants.length && c.from <= end && c.to >= week)
     .sort((a, b) => b.participants.length - a.participants.length || a.to.localeCompare(b.to) || a.title.localeCompare(b.title, 'de'))
     .map(c => ({ challenge: c, standing: progress(c, until) }));
+}
+
+// ---------- Leitwolf und Wolf der Woche ----------
+// Jede Person wählt selbst, wie ihre Titel heißen. Ohne Wahl gilt „Wolf“.
+export const WOLF_FORMS = {
+  wolf: { label: 'Wolf', lead: 'Leitwolf', week: 'Wolf der Woche' },
+  woelfin: { label: 'Wölfin', lead: 'Leitwölfin', week: 'Wölfin der Woche' }
+};
+export const wolfForm = profile => WOLF_FORMS[Object.hasOwn(WOLF_FORMS, profile?.form ?? '') ? profile.form : 'wolf'];
+
+// Punkte je Bereich sind gedeckelt, damit nicht immer die meisten Kilometer gewinnen und sich niemand übernimmt:
+// Kilometer (1 je km), Lauftage (5 je Tag), verabredete Läufe (10 je Tag), Steigerung zur Vorwoche (1 je Prozent)
+export const WOLF_MAX = { km: 35, days: 25, together: 20, growth: 20 };
+const GROWTH_FROM = 5; // km in der Vorwoche, darunter sagt ein Prozentwert nichts aus
+
+// Stand der Woche ab `week` (Montag), beste Person zuerst. Gemeinsam zählt ein Tag, an dem man eine Verabredung
+// zugesagt hat und selbst wie auch jemand anderes mit Zusage gelaufen ist. Bei Gleichstand zählen Lauftage, dann Kilometer.
+export function wolfRanking(runs, meetups, week, uids) {
+  const before = add(week, -7), end = add(week, 6), ranOn = new Set(runs.map(r => `${r.owner} ${r.date}`));
+  const cap = (key, points) => Math.min(WOLF_MAX[key], Math.max(0, points));
+  return uids.map(uid => {
+    const mine = runs.filter(r => r.owner === uid), sum = key => round2(mine.filter(r => monday(r.date) === key).reduce((s, r) => s + r.km, 0));
+    const dist = sum(week), last = sum(before);
+    const days = new Set(mine.filter(r => monday(r.date) === week).map(r => r.date)).size;
+    const together = new Set(meetups.filter(m => m.date >= week && m.date <= end && m.going.includes(uid)
+      && ranOn.has(`${uid} ${m.date}`) && m.going.some(x => x !== uid && ranOn.has(`${x} ${m.date}`))).map(m => m.date)).size;
+    const growth = last >= GROWTH_FROM ? Math.floor(round2((dist / last - 1) * 100)) : 0;
+    const points = { km: cap('km', Math.floor(dist)), days: cap('days', days * 5), together: cap('together', together * 10), growth: cap('growth', growth) };
+    return { uid, km: dist, days, together, points, total: Object.values(points).reduce((a, b) => a + b, 0) };
+  }).filter(x => x.days).sort((a, b) => b.total - a.total || b.days - a.days || b.km - a.km || a.uid.localeCompare(b.uid));
 }
 
 // ---------- Trainingsplan ----------
