@@ -61,7 +61,7 @@ Fehlt `title`, leitet die App die Überschrift aus Distanz, Startzeit oder Woche
 
 Gekürzt wird im Browser, bevor irgendetwas gespeichert wird. Die vollständige Aufzeichnung verlässt das Gerät nicht. Alle Punkte im Umkreis von 600 m um Start und Ziel fallen weg, auch wenn man unterwegs noch einmal dort vorbeiläuft. Der Kreis liegt um die Mitte eines festen Rasterfelds von 400 × 400 m, in dem der Start liegt. So bleiben immer über 300 m um die Haustür verborgen, und aus mehreren Läufen lässt sich höchstens das Rasterfeld ablesen, nicht die Adresse. Was bleibt, wird auf rund 12 m Genauigkeit vereinfacht, ohne dabei durch die Sperrzone abzukürzen. Ist nach dem Kürzen weniger als 500 m übrig, gibt es keine Strecke.
 
-Die Laufkarte zeichnet die Linie ohne Kartenhintergrund, weil jeder Kartendienst sonst erfahren würde, wo gelaufen wurde.
+Die Anzeige ist vorerst ausgeblendet (`SHOW_TRACKS` in `src/app.js`), die Daten bleiben erhalten. Eingeblendet zeichnet die Laufkarte die Linie ohne Kartenhintergrund, weil jeder Kartendienst sonst erfahren würde, wo gelaufen wurde.
 
 Solange die Regeln mit `track` nicht veröffentlicht sind, lehnt Firestore Läufe mit diesem Feld ab. Die App speichert sie dann ohne Strecke und weist darauf hin.
 

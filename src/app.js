@@ -148,8 +148,13 @@ function dayName(date) {
   return fmtDate(date, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 }
 
+// Streckenbilder auf den Laufkarten sind vorerst ausgeblendet. Gespeicherte Strecken bleiben erhalten,
+// neue werden beim Import weiter gekürzt mitgespeichert. Mit true ist alles wieder da.
+const SHOW_TRACKS = false;
+
 // Gekürzte Strecke ohne Kartenhintergrund: Ein Kartendienst würde sonst erfahren, wo gelaufen wurde
 function trackMap(r) {
+  if (!SHOW_TRACKS) return '';
   const paths = trackPaths(r.track, 250, 150, 16);
   if (!paths.length) return '';
   const d = paths.join('');
@@ -352,7 +357,7 @@ function editDialog(r) {
     <label>Ø Puls<input name="hr" inputmode="numeric" value="${esc(r.hr ?? '')}" placeholder="optional"></label>
     <label>Höhenmeter<input name="up" inputmode="numeric" value="${esc(r.up ?? '')}" placeholder="optional"></label>
     <label>Notiz<input name="note" maxlength="500" value="${esc(r.note ?? '')}" placeholder="optional"></label>
-    ${r.track ? '<div class="trackrow"><span class="small">Das Rudel sieht die Strecke ohne Start und Ziel.</span><button type="button" class="link" id="trackRemove">Strecke entfernen</button></div>' : ''}
+    ${r.track ? `<div class="trackrow"><span class="small">${SHOW_TRACKS ? 'Das Rudel sieht die Strecke ohne Start und Ziel.' : 'Die Strecke ist ohne Start und Ziel gespeichert, wird aber zurzeit nicht angezeigt.'}</span><button type="button" class="link" id="trackRemove">Strecke entfernen</button></div>` : ''}
     <div class="actions"><button class="primary">Speichern</button><button type="button" class="danger" id="editDelete">Lauf löschen</button></div></form>`);
   bindDuration($('#editForm').duration);
   $('#editDelete').onclick = () => guarded(() => deleteRun(r));
@@ -502,7 +507,7 @@ function appHelpDialog() {
       <li>${canInstallShare() ? 'Tipp auf „Teilen“ und wähl Laufrudel. Das klappt, sobald du Laufrudel als App installiert hast. Sonst tipp hier' : 'Tipp hier'} auf „Lauf eintragen“ und dann auf „Screenshot“.</li>
       <li>Werte prüfen, speichern, fertig.</li></ol>
     <p class="small">Dein Handy liest das Bild selbst. Es wird weder hochgeladen noch gespeichert.</p>
-    <h3>Als Datei, dann ist die Strecke dabei</h3>
+    <h3>${SHOW_TRACKS ? 'Als Datei, dann ist die Strecke dabei' : 'Als Datei'}</h3>
     <details class="helper"><summary>Strava</summary><p>Geht nur auf der Webseite, nicht in der App. Auf strava.com anmelden, den Lauf öffnen, auf die drei Punkte tippen und „GPX exportieren“ wählen.</p></details>
     <details class="helper"><summary>Garmin Connect</summary><p>Auf connect.garmin.com unter „Aktivitäten“ den Lauf öffnen, oben rechts auf das Zahnrad klicken und den Datei-Export wählen. Die ZIP-Datei kannst du hier direkt auswählen.</p></details>
     <details class="helper"><summary>Polar Flow</summary><p>Auf flow.polar.com im Tagebuch die Einheit öffnen, oben rechts auf „Exportieren“ und dann FIT, TCX oder GPX wählen.</p></details>
@@ -522,7 +527,7 @@ function garminReminder() {
 }
 
 // Eigene Garmin-Läufe im Feed, die noch keine Strecke haben, und der passende Abrufzeitraum
-const missingTracks = () => garmin.settings()?.key && !localStorage.getItem(NO_TRACKS) ? withoutTrack(state.runs.filter(isMine)) : [];
+const missingTracks = () => SHOW_TRACKS && garmin.settings()?.key && !localStorage.getItem(NO_TRACKS) ? withoutTrack(state.runs.filter(isMine)) : [];
 function missingRange() {
   const dates = missingTracks().map(r => r.date).sort();
   return { from: add(dates[0], -1), to: add(dates.at(-1), 1) > today() ? today() : add(dates.at(-1), 1) };
@@ -566,9 +571,9 @@ async function previewImport(runs, skipped, title, onDone = () => {}) {
   const mine = [...between, ...byHash, ...state.runs].filter(isMine);
   const fresh = runs.filter(r => !knownRun(r, mine));
   const dupes = runs.length - fresh.length;
-  // Vorhandene Läufe ohne Strecke, für die diese Quelle eine liefern kann
+  // Vorhandene Läufe ohne Strecke, für die diese Quelle eine liefern kann (nur anbieten, wenn man sie auch sieht)
   const canTrack = r => !!r.track || (r.source === 'Garmin' && r.gps !== false);
-  const missing = runs.filter(r => !fresh.includes(r) && canTrack(r))
+  const missing = !SHOW_TRACKS ? [] : runs.filter(r => !fresh.includes(r) && canTrack(r))
     .map(r => ({ from: r, run: knownRun(r, mine) })).filter(x => x.run && x.run.track == null);
   // Läufe ohne GPS (Laufband) einmal abhaken, damit sie nicht immer wieder als fehlend gelten
   const indoor = runs.filter(r => !fresh.includes(r) && r.gps === false).map(r => knownRun(r, mine)).filter(m => m && m.track == null);
@@ -584,9 +589,9 @@ async function previewImport(runs, skipped, title, onDone = () => {}) {
     <p>${runs.length} Lauf/Läufe erkannt${dupes ? `, davon ${dupes} schon vorhanden` : ''}${skipped.length ? `. ${skipped.length} Zeile(n) übersprungen (kein Lauf oder unvollständig)` : ''}.</p>
     ${fresh.length ? `<ul class="preview">${fresh.slice(0, 50).map(r => `<li>${fmtDate(r.date)} · ${km(r.km)} km · ${clock(r.duration)}${r.estimated ? ' (GPS-Schätzung)' : ''}</li>`).join('')}</ul>
     ${fresh.length > 50 ? `<p class="muted">… und ${fresh.length - 50} weitere</p>` : ''}` : `<p>${missing.length ? 'Keine neuen Läufe.' : 'Nichts Neues zu übernehmen.'}</p>`}
-    ${outdated ? `<div class="warn helpersteps"><b>Für die Strecken fehlt der neue Garmin-Helfer</b><p>Auf deinem Rechner läuft noch der alte, der keine Strecken laden kann.</p>${helperSteps}<p>Danach den Abruf noch einmal starten.</p></div>` : ''}
+    ${outdated && SHOW_TRACKS ? `<div class="warn helpersteps"><b>Für die Strecken fehlt der neue Garmin-Helfer</b><p>Auf deinem Rechner läuft noch der alte, der keine Strecken laden kann.</p>${helperSteps}<p>Danach den Abruf noch einmal starten.</p></div>` : ''}
     ${offer ? `<label class="check"><input type="checkbox" id="withTracks"${localStorage.getItem(NO_TRACKS) ? '' : ' checked'}><span><b>${missing.length ? `Strecken übernehmen, auch für ${missing.length} vorhandene${missing.length === 1 ? 'n Lauf' : ' Läufe'}` : 'Strecke übernehmen'}</b>
-      <small>Das Rudel sieht sie auf der Laufkarte. Der Bereich um Start und Ziel (rund 300 bis 900 m) wird vorher abgeschnitten.</small></span></label>` : ''}
+      <small>${SHOW_TRACKS ? 'Das Rudel sieht sie auf der Laufkarte.' : 'Sie wird gespeichert, aber zurzeit nicht angezeigt.'} Der Bereich um Start und Ziel (rund 300 bis 900 m) wird vorher abgeschnitten.</small></span></label>` : ''}
     ${fresh.length || (missing.length && !outdated) ? `<button class="primary" id="doImport">${fresh.length ? `${fresh.length} übernehmen` : 'Strecken ergänzen'}</button>` : ''}`);
   const btn = $('#doImport');
   if (!fresh.length) onDone();
@@ -604,7 +609,7 @@ async function previewImport(runs, skipped, title, onDone = () => {}) {
       if (track != null && await tracks.save(run, track) && track) added++;
     }
     closeModal();
-    const problem = tracks.problem();
+    const problem = SHOW_TRACKS && tracks.problem();
     if (problem) openModal('Strecken fehlen noch', `<p>${fresh.length ? `${fresh.length} Lauf/Läufe importiert. ` : ''}${added ? `${added} Strecke${added === 1 ? '' : 'n'} ergänzt. ` : ''}</p><p class="warn">${esc(problem)}</p>`);
     else notice([fresh.length && `${fresh.length} Lauf/Läufe importiert.`, added && `${added} Strecke${added === 1 ? '' : 'n'} ergänzt.`].filter(Boolean).join(' ') || 'Keine Strecke gefunden, die sich zeigen lässt.');
     await reload();
@@ -1697,7 +1702,7 @@ function garminSection() {
     <p class="muted">Leg in <a href="https://connect.garmin.com/app/settings/personalApiToken" target="_blank" rel="noopener">Garmin Connect → Personal API Key</a> einen Schlüssel an und trag ihn hier ein.
     Er wird nur in diesem Browser gespeichert, nicht im Rudel.</p>
     <details class="helper" ${g?.lastSync ? '' : 'open'}><summary>Garmin-Helfer starten (einmal pro Sitzung)</summary>
-      <p>Garmin erlaubt keine Abrufe direkt von Webseiten. Deshalb läuft ein kleiner Helfer auf deinem Rechner, der nur die Abrufe an Garmin weiterreicht und nichts speichert. Fehlen die Strecken auf deinen Laufkarten, lade ihn einmal neu herunter.</p>
+      <p>Garmin erlaubt keine Abrufe direkt von Webseiten. Deshalb läuft ein kleiner Helfer auf deinem Rechner, der nur die Abrufe an Garmin weiterreicht und nichts speichert.${SHOW_TRACKS ? ' Fehlen die Strecken auf deinen Laufkarten, lade ihn einmal neu herunter.' : ''}</p>
       ${helperSteps}
       <p>Dann hier „Läufe abrufen“ oder in der Übersicht „Garmin abrufen“ klicken. Fragt der Browser nach Zugriff auf lokale Geräte, bitte erlauben.</p>
     </details>
