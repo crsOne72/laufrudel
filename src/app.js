@@ -24,7 +24,7 @@ const app = $('#app'), modal = $('#modal');
 // weekRuns: Läufe aller Mitglieder in dieser und den vier Wochen davor (Wochenübersicht, Rudel)
 // plan: eigener Trainingsplan · planRuns: eigene Läufe seit Planbeginn · planBlocked: Regeln noch ohne `plans`
 // races: Rennkalender des Rudels · racesBlocked: Regeln noch ohne `races`
-// meetups: Laufverabredungen ab heute · meetupsBlocked: Regeln noch ohne `meetups`
+// meetups: Laufverabredungen ab gestern (wegen später Läufe über Mitternacht) · meetupsBlocked: Regeln noch ohne `meetups`
 // admin: darf freischalten · requests: offene Beitrittsanfragen (nur für Admins)
 // myRuns: alle eigenen Läufe für die Analytik, erst beim Öffnen geladen (null = noch nicht)
 const state = { store: null, user: null, allowed: false, profiles: {}, runs: [], challengeRuns: [], weekRuns: [], challenges: [], myRuns: null, plan: null, planRuns: [], planBlocked: false, races: [], racesBlocked: false, meetups: [], meetupsBlocked: false, admin: false, requests: [] };
@@ -85,7 +85,7 @@ async function loadRaces() {
 async function loadMeetups() {
   const { user } = state;
   let meetups = [], blocked = false;
-  try { meetups = await state.store.meetups(today()); } catch (e) { if (e.code !== 'permission-denied') throw e; blocked = true; }
+  try { meetups = await state.store.meetups(add(today(), -1)); } catch (e) { if (e.code !== 'permission-denied') throw e; blocked = true; }
   if (state.user === user) Object.assign(state, { meetups, meetupsBlocked: blocked });
 }
 

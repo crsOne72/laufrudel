@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanMeetup, meetupTitle, meetupTime, comingMeetups, nextWeekday, meetupInvite, raceCalendar } from '../src/model.js';
+import { cleanMeetup, meetupTitle, meetupTime, meetupStart, comingMeetups, nextWeekday, meetupInvite, raceCalendar } from '../src/model.js';
 
 const base = { id: 'm1', owner: 'a', date: '2027-01-03', time: '10:00', km: 12, effort: 'locker', going: ['a'], created: '2026-12-27T10:00:00.000Z', updated: '2026-12-27T10:00:00.000Z' };
 const meetup = (change = {}) => cleanMeetup({ ...base, ...change });
@@ -25,9 +25,18 @@ test('Texte zur Verabredung', () => {
 
 test('Anstehende Verabredungen: das Nächste zuerst, bis zwei Stunden nach dem Start', () => {
   const list = [meetup({ id: 'spät', time: '18:00' }), meetup({ id: 'früh' }), meetup({ id: 'gestern', date: '2027-01-02' })];
-  const ids = time => comingMeetups(list, new Date(`2027-01-03T${time}:00`)).map(m => m.id);
+  const ids = time => comingMeetups(list, new Date(`2027-01-03T${time}:00+01:00`)).map(m => m.id);
   assert.deepEqual(ids('11:59'), ['früh', 'spät']);
   assert.deepEqual(ids('12:00'), ['spät']);
+});
+
+test('Startzeit gilt in Deutschland, egal wo das Gerät ist', () => {
+  const at = (date, time) => meetupStart({ date, time }).toISOString();
+  assert.equal(at('2027-01-03', '10:00'), '2027-01-03T09:00:00.000Z');
+  assert.equal(at('2027-07-04', '00:30'), '2027-07-03T22:30:00.000Z');
+  assert.equal(at('2027-03-28', '10:00'), '2027-03-28T08:00:00.000Z'); // Tag der Umstellung
+  const late = meetup({ time: '23:30' });
+  assert.equal(comingMeetups([late], new Date('2027-01-04T00:15:00+01:00')).length, 1);
 });
 
 test('Nächster Samstag und Sonntag liegen immer nach heute', () => {

@@ -717,7 +717,12 @@ export function cleanMeetup(input) {
   return m;
 }
 
-export const meetupStart = m => new Date(`${m.date}T${m.time}:00`);
+// Die Uhrzeit ist deutsche Zeit, auch wenn das Gerät gerade in einer anderen Zeitzone ist
+export function meetupStart(m) {
+  const asUtc = Date.parse(`${m.date}T${m.time}:00Z`), near = asUtc - 36e5;
+  const berlin = new Date(near).toLocaleString('sv-SE', { timeZone: 'Europe/Berlin' }).replace(' ', 'T') + 'Z';
+  return new Date(asUtc - (Date.parse(berlin) - near));
+}
 export const meetupTitle = m => `${km(m.km)} km ${EFFORTS[m.effort].text}`;
 // "10:00" → "10 Uhr", "09:30" → "9:30 Uhr"
 export const meetupTime = m => `${m.time.replace(/^0/, '').replace(/:00$/, '')} Uhr`;
