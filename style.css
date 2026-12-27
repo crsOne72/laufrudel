@@ -231,6 +231,10 @@ fieldset{border:0;margin:0;padding:0;min-width:0}legend{font-size:.89rem;font-we
 .runners li{min-height:52px}.runners li+li{border-top:1px solid var(--line)}.runners .avatar{width:34px;height:34px;font-size:.85rem}
 .racefoot{margin-top:20px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}.days.dists{grid-template-columns:repeat(4,auto)}.dists span{padding:0 8px;white-space:nowrap}
 
+/* ---------- Wochenrückblick ---------- */
+.recapopen{margin-top:14px}.recapmark{background:var(--night)}
+.recapweeks>*{flex:1;padding:0 6px}.recapimage{margin:14px 0 16px;min-height:200px}.recapimage img{display:block;width:auto;max-width:100%;height:auto;max-height:58dvh;margin:auto;border-radius:14px}
+
 /* ---------- Laufverabredungen ---------- */
 #meetups:not(:empty){margin-top:27px}#newMeetup{min-height:41px;padding:0 14px;font-size:.875rem}#newMeetup .ico{width:17px}
 .meetups{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:14px}

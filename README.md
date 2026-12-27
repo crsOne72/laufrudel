@@ -16,6 +16,7 @@ Privates Lauf- und Trainingstool für mich und eingeladene Freunde. Browserbasie
 - **Statistik** (eigene Läufe): Kilometer pro Woche und Monat, Pace-Trend mit 28-Tage-Schnitt, Bestzeiten über 5 km, 10 km, Halbmarathon und Marathon, schnellste Pace je Distanzbereich, längster Lauf, stärkste Woche und stärkster Monat. Bestzeiten zählen ganze Läufe mit passender Distanz, weil keine Zwischenzeiten gespeichert werden.
 - **Trainingsplan**: Plan über 4 bis 26 Wochen für 5 km, 10 km, Halbmarathon oder Marathon, passend zu Leistungsstufe, Lauftagen und bisher längstem Lauf (Basis, Aufbau, Wettkampf, Taper, jede vierte Woche ruhiger). Eigene Läufe haken die Einheiten automatisch ab, Einheiten lassen sich verschieben, kürzen und streichen. Die Übersicht zeigt die nächste Einheit. Jeder sieht nur den eigenen Plan.
 - **Laufverabredungen**: Tag, Uhrzeit, Distanz, Tempo und Treffpunkt vorschlagen, das Rudel sagt in der Übersicht mit einem Tipp zu. Die Einladung lässt sich per WhatsApp oder über das Teilen-Menü verschicken, der Link darin führt direkt zur Zusage.
+- **Rudel-Wochenrückblick**: Gemeinsame Kilometer, längster Lauf und Challenge-Stand der Woche als fertiges Bild für die WhatsApp-Gruppe. Am Handy öffnet sich das Teilen-Menü, am Rechner lässt sich das Bild kopieren oder speichern. Es entsteht im Browser und wird nicht hochgeladen. Sonntags und montags steht der Rückblick oben in der Übersicht, sonst unter „Dein Rudel“.
 - **Rennkalender**: Jeder kann Rennen mit einer oder mehreren Distanzen eintragen, alle anderen tragen sich mit ihrer Distanz dazu ein. Einzelne oder alle eigenen Rennen lassen sich als Kalenderdatei (ICS) in den eigenen Kalender übernehmen, und aus einem Rennen entsteht auf Wunsch direkt ein Trainingsplan. Nach dem Rennen stehen die Zeiten aus den eingetragenen Läufen dabei.
 
 Noch nicht enthalten: Herzfrequenzzonen, Trainingsbelastung und Rennzeit-Prognosen aus dem Laufplaner.
@@ -51,6 +52,7 @@ Unter **Settings → Pages → Build and deployment → Source** „GitHub Actio
 | `src/screenshot.js` | Texterkennung für Screenshots (Tesseract, wird erst bei Bedarf geladen; `tools/ocr-dateien.mjs` legt sie in den Pages-Build) |
 | `sw.js`, `src/share.js`, `manifest.webmanifest` | App auf dem Handy und Teilen aus anderen Apps |
 | `src/garmin.js` | Garmin Personal API: Schlüssel lokal, Token, Aktivitäten abrufen |
+| `src/recap.js` | Zeichnet das Bild für den Wochenrückblick |
 | `src/store.js` | Datenhaltung: Probemodus (localStorage) oder Firebase, gleiche Schnittstelle |
 | `src/app.js` | Oberfläche: Übersicht (Woche, Verabredungen, Feed, Rudel), Challenges, Trainingsplan, Rennkalender, Statistik, Konto |
 | `style.css`, `assets/` | Gestaltung: Farben als Variablen, Wolfslogo, Titelbild, Schriften Inter und Barlow Condensed (SIL Open Font License) |
