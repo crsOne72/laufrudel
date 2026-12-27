@@ -36,8 +36,9 @@ function localStore() {
     async login() { throw Error('Im Probemodus gibt es keine Anmeldung.'); },
     async logout() {},
     async resetPassword() {},
+    async leads() { return []; },
     async profiles() { return { [uid]: data.profile }; },
-    async setProfile(name) { data.profile = { name, updated: stamp() }; save(); },
+    async setProfile({ name, form }) { data.profile = { name, form, updated: stamp() }; save(); },
     async runs() { return Object.values(data.runs); },
     async runsBetween(from, to) { return Object.values(data.runs).filter(r => r.date >= from && r.date <= to); },
     async runsOf(owner) { return Object.values(data.runs).filter(r => r.owner === owner); },
@@ -128,6 +129,27 @@ async function cloudStore(config) {
       batch.delete(fs.doc(db, 'requests', id));
       await batch.commit();
     },
+    // Leitwölfe: Die Rolle gibt weiter, wer sie hat. Abgeben kann sie jeder nur für sich selbst.
+    leads: async () => (await list(fs.query(fs.collection(db, 'allowedUsers'), fs.where('admin', '==', true)))).map(x => x.id),
+    async passLead(uid, keep) {
+      const batch = fs.writeBatch(db);
+      batch.update(fs.doc(db, 'allowedUsers', uid), { admin: true });
+      if (!keep) batch.update(fs.doc(db, 'allowedUsers', me()), { admin: false });
+      await batch.commit();
+    },
+    // Als Transaktion: Geben zwei gleichzeitig ab, klappt es nur bei einer Person. false, wenn sonst niemand leitet
+    async leaveLead() {
+      const others = (await this.leads()).filter(uid => uid !== me());
+      if (!others.length) return false;
+      try {
+        await fs.runTransaction(db, async tx => {
+          // Wer die Rolle nicht mehr hat, ist nicht mehr lesbar, dann schlägt die Transaktion fehl
+          await tx.get(fs.doc(db, 'allowedUsers', others[0]));
+          tx.update(fs.doc(db, 'allowedUsers', me()), { admin: false });
+        });
+      } catch (e) { if (e.code === 'permission-denied') return false; throw e; }
+      return true;
+    },
     dropRequest: uid => fs.deleteDoc(fs.doc(db, 'requests', uid)),
 
     async profiles() {
@@ -135,7 +157,7 @@ async function cloudStore(config) {
       (await fs.getDocs(fs.collection(db, 'profiles'))).forEach(d => { out[d.id] = d.data(); });
       return out;
     },
-    setProfile: name => fs.setDoc(fs.doc(db, 'profiles', me()), { name, updated: stamp() }),
+    setProfile: ({ name, form }) => fs.setDoc(fs.doc(db, 'profiles', me()), strip({ name, form, updated: stamp() })),
 
     // Feed: die neuesten 300 Läufe aller freigegebenen Nutzer
     runs: () => list(fs.query(fs.collection(db, 'runs'), fs.orderBy('date', 'desc'), fs.limit(300))),

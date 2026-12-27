@@ -4,13 +4,13 @@ Alle Collections liegen auf oberster Ebene, damit der Feed mit einer einzigen Ab
 
 | Collection | Dokument-ID | Felder | Schreiben |
 |---|---|---|---|
-| `allowedUsers` | UID | `enabled: true`, optional `name` (aus der Anfrage), `added`, `admin: true` (darf in der App freischalten) | anlegen: Konsole oder Admin in der App; ändern, löschen und `admin` nur in der Konsole |
-| `requests` | UID | `name` (≤ 40), `email` (muss zum Konto passen), `created` | nur die eigene UID; lesen und löschen auch Admins |
-| `profiles` | UID | `name` (≤ 40 Zeichen), `updated` | nur die eigene UID |
+| `allowedUsers` | UID | `enabled: true`, optional `name` (aus der Anfrage), `added`, `admin: true` (Leitwolf bzw. Leitwölfin) | anlegen: Konsole oder Leitung in der App; `admin` gibt die Leitung weiter oder für sich selbst ab; alles andere nur in der Konsole. Lesen: die eigene UID, dazu sehen Mitglieder die Einträge mit `admin: true` |
+| `requests` | UID | `name` (≤ 40), `email` (muss zum Konto passen), `created` | nur die eigene UID; lesen und löschen auch die Leitung |
+| `profiles` | UID | `name` (≤ 40 Zeichen), optional `form: 'woelfin'` (Titel heißen dann „Leitwölfin“ und „Wölfin der Woche“), `updated` | nur die eigene UID |
 | `runs` | zufällige UUID | `owner`, `date` (JJJJ-MM-TT), `km`, optional `start`, `duration` (s), `hr`, `up`, `hash` (SHA-256 der Datei oder `garmin:<Aktivitäts-ID>`), `note`, `source` (manuell/FIT/TCX/GPX/CSV/Garmin), `created`, `edited` (Zeitpunkt der letzten Korrektur), `track` (gekürzte Strecke, ≤ 1500 Zeichen), `title` (eigener Titel, ≤ 80) | nur Besitzer; beim Ändern bleibt `created` gleich |
 | `likes` | `<Lauf-ID>_<UID>` | `run` (Lauf-ID), `owner`, `created` | nur im eigenen Namen; löschen auch, wem der Lauf gehört |
 | `comments` | zufällige UUID | `run` (Lauf-ID), `owner`, `text` (≤ 500), `created` | anlegen nur im eigenen Namen, kein Ändern; löschen auch, wem der Lauf gehört |
-| `challenges` | zufällige UUID | `owner`, `title`, `description`, `kind` (distance/count/months), `target`, `minKm`, `from`, `to`, `participants` (UIDs), `created` | Besitzer alles; andere nur sich selbst in `participants` ein- oder austragen |
+| `challenges` | zufällige UUID | `owner`, `title`, `description`, `kind` (distance/count/months), `target`, `minKm`, `from`, `to`, `participants` (UIDs), `created`, optional `pack: true` (Rudel-Challenge) | Besitzer alles; andere nur sich selbst in `participants` ein- oder austragen; `pack` setzt nur die Leitung, sie darf Rudel-Challenges auch löschen |
 | `races` | zufällige UUID | `owner`, `title` (≤ 80), `date` (JJJJ-MM-TT), optional `time` (hh:mm, deutsche Zeit), `place`, `url` (http/https), `note`, `distances` (1 bis 8 Werte in km), `entries` (UID → km, wer welche Distanz läuft), `created`, `updated` | Besitzer alles außer fremden Einträgen; andere nur den eigenen Schlüssel in `entries` |
 | `meetups` | zufällige UUID | `owner`, `date` (JJJJ-MM-TT), `time` (hh:mm, deutsche Zeit), `km`, `effort` (locker/mittel/flott), optional `place` (≤ 80), `note` (≤ 500), `going` (UIDs der Zusagen, wer einlädt, steht immer darin), `created`, `updated` | Besitzer alles außer `going`; andere nur sich selbst in `going` ein- oder austragen |
 | `plans` | UID | `goal` (k5/k10/hm/m), optional `title`, `level` (start/mid/pro), `from`, `race` (JJJJ-MM-TT), `days` (0 = Montag … 6 = Sonntag), `longest` (km), `sessions` (Liste aus `date`, `type` locker/tempo/intervall/lang/rennen, `km`), `created`, `updated` | nur die eigene UID; auch lesen darf nur sie |
@@ -25,9 +25,21 @@ Der Fortschritt wird im Browser aus den Läufen berechnet und nicht gespeichert.
 
 ## Beitritt
 
-Wer den Einladungslink (`#einladung`) öffnet, legt ein Konto an und schickt damit eine Anfrage nach `requests`. Das Konto allein gibt noch keinen Zugang. Ein Admin sieht die Anfrage in der Übersicht und unter Konto. „Freischalten“ legt in einem Schritt das Dokument in `allowedUsers` an und löscht die Anfrage. Beim ersten Öffnen übernimmt die App den Namen aus `allowedUsers` ins Profil.
+Wer den Einladungslink (`#einladung`) öffnet, legt ein Konto an und schickt damit eine Anfrage nach `requests`. Das Konto allein gibt noch keinen Zugang. Der Leitwolf oder die Leitwölfin sieht die Anfrage in der Übersicht und unter Konto. „Freischalten“ legt in einem Schritt das Dokument in `allowedUsers` an und löscht die Anfrage. Beim ersten Öffnen übernimmt die App den Namen aus `allowedUsers` ins Profil.
 
-Admin wird man nur über die Konsole (`admin: true` als Boolean). Die Adresse in der Anfrage ist nicht bestätigt, deshalb sollte man nur Leute freischalten, die sich angekündigt haben.
+Die Adresse in der Anfrage ist nicht bestätigt, deshalb sollte man nur Leute freischalten, die sich angekündigt haben.
+
+## Leitwolf und Leitwölfin
+
+Die erste Person mit dieser Rolle wird in der Konsole eingetragen (`admin: true` als Boolean). Danach lässt sich die Rolle in der App unter Konto teilen, weitergeben oder abgeben. Anderen kann man sie nur in der Konsole entziehen, damit niemand die übrigen aussperrt. Die App lässt die Rolle nur abgeben, wenn noch jemand anderes sie hat.
+
+Bei Rudel-Challenges (`pack`) gelten alle mit Profil als dabei. Das berechnet die App beim Laden, `participants` enthält nur, wer sie ausgerufen hat.
+
+## Wolf der Woche
+
+Der Titel gehört ab Montag der Person mit den meisten Punkten der Vorwoche und bringt keine Rechte. Er wird aus Läufen und Verabredungen berechnet und nicht gespeichert, deshalb kann ein nachgetragener Lauf ihn noch verschieben. Punkte: 1 je km (höchstens 35), 5 je Lauftag (höchstens 25), 10 je Tag mit einer Verabredung, zu der mindestens zwei zugesagt haben und an dem sie gelaufen sind (höchstens 20), 1 je Prozent Steigerung zur eigenen Vorwoche (höchstens 20, erst ab 5 km in der Vorwoche). Bei Gleichstand zählen Lauftage, dann Kilometer.
+
+Solange die Regeln für die Leitung nicht veröffentlicht sind, bleibt alles wie vorher, und die Leitung sieht einen Hinweis.
 
 ## Screenshots und geteilte Läufe
 
@@ -75,4 +87,4 @@ Solange die Regeln mit `meetups` nicht veröffentlicht sind, blendet die App den
 
 ## Spark-Grenzen
 
-Der Feed lädt die neuesten 300 Läufe. Challenge-Fortschritt und Dublettenprüfung beim Import laden dagegen alle Läufe ihres Zeitraums (Abfrage nur über `date`, kein zusammengesetzter Index nötig). Damit korrigierte Läufe auf einem anderen Datum nicht doppelt importiert werden, gleicht die Dublettenprüfung zusätzlich über `hash` (in-Abfrage, je 30 Werte) und die eigenen Läufe im Feed ab. Die Übersicht lädt zusätzlich die Läufe aller Mitglieder aus dieser und den vier Wochen davor (Abfrage nur über `date`). Die Statistik lädt beim Öffnen einmal alle eigenen Läufe (Abfrage nur über `owner`) und behält sie bis zur nächsten Änderung im Speicher. Likes und Kommentare lädt die App nur für die angezeigten Laufkarten (in-Abfrage, je 30 Läufe). Mit Trainingsplan kommen ein Dokument und die Läufe seit Planbeginn dazu (Abfrage nur über `date`). Verabredungen lädt die App nur ab gestern (Abfrage nur über `date`). Der Rennkalender lädt alle Rennen, die Läufe eines Renntags erst beim Öffnen eines vergangenen Rennens. Bei einem Freundeskreis bleibt das weit unter den täglichen Gratis-Lesevorgängen (50.000). Strecken liegen direkt am Lauf und sind auf 1.500 Zeichen begrenzt, damit diese Abfragen klein bleiben. Vollständige GPS-Spuren werden bewusst nicht abgelegt.
+Der Feed lädt die neuesten 300 Läufe. Challenge-Fortschritt und Dublettenprüfung beim Import laden dagegen alle Läufe ihres Zeitraums (Abfrage nur über `date`, kein zusammengesetzter Index nötig). Damit korrigierte Läufe auf einem anderen Datum nicht doppelt importiert werden, gleicht die Dublettenprüfung zusätzlich über `hash` (in-Abfrage, je 30 Werte) und die eigenen Läufe im Feed ab. Die Übersicht lädt zusätzlich die Läufe aller Mitglieder aus dieser und den vier Wochen davor (Abfrage nur über `date`). Die Statistik lädt beim Öffnen einmal alle eigenen Läufe (Abfrage nur über `owner`) und behält sie bis zur nächsten Änderung im Speicher. Likes und Kommentare lädt die App nur für die angezeigten Laufkarten (in-Abfrage, je 30 Läufe). Mit Trainingsplan kommen ein Dokument und die Läufe seit Planbeginn dazu (Abfrage nur über `date`). Verabredungen lädt die App ab Beginn der letzten Woche, für den Wolf der Woche (Abfrage nur über `date`). Der Rennkalender lädt alle Rennen, die Läufe eines Renntags erst beim Öffnen eines vergangenen Rennens. Bei einem Freundeskreis bleibt das weit unter den täglichen Gratis-Lesevorgängen (50.000). Strecken liegen direkt am Lauf und sind auf 1.500 Zeichen begrenzt, damit diese Abfragen klein bleiben. Vollständige GPS-Spuren werden bewusst nicht abgelegt.

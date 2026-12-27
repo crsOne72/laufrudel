@@ -17,6 +17,8 @@ Privates Lauf- und Trainingstool für mich und eingeladene Freunde. Browserbasie
 - **Trainingsplan**: Plan über 4 bis 26 Wochen für 5 km, 10 km, Halbmarathon oder Marathon, passend zu Leistungsstufe, Lauftagen und bisher längstem Lauf (Basis, Aufbau, Wettkampf, Taper, jede vierte Woche ruhiger). Eigene Läufe haken die Einheiten automatisch ab, Einheiten lassen sich verschieben, kürzen und streichen. Die Übersicht zeigt die nächste Einheit. Jeder sieht nur den eigenen Plan.
 - **Laufverabredungen**: Tag, Uhrzeit, Distanz, Tempo und Treffpunkt vorschlagen, das Rudel sagt in der Übersicht mit einem Tipp zu. Die Einladung lässt sich per WhatsApp oder über das Teilen-Menü verschicken, der Link darin führt direkt zur Zusage.
 - **Rudel-Wochenrückblick**: Gemeinsame Kilometer, längster Lauf und Challenge-Stand der Woche als fertiges Bild für die WhatsApp-Gruppe. Am Handy öffnet sich das Teilen-Menü, am Rechner lässt sich das Bild kopieren oder speichern. Es entsteht im Browser und wird nicht hochgeladen. Sonntags und montags steht der Rückblick oben in der Übersicht, sonst unter „Dein Rudel“.
+- **Leitwolf und Leitwölfin**: Wer das Rudel leitet, trägt ein Abzeichen, schaltet neue Leute frei und ruft Rudel-Challenges aus, bei denen alle automatisch dabei sind. Die Rolle lässt sich unter Konto teilen oder weitergeben.
+- **Wolf der Woche**: Jeden Montag geht der Titel an die Person mit den meisten Punkten der Vorwoche. Neben Kilometern zählen Lauftage, verabredete Läufe und die Steigerung zur eigenen Vorwoche ([Wertung](docs/DATENMODELL.md#wolf-der-woche)).
 - **Rennkalender**: Jeder kann Rennen mit einer oder mehreren Distanzen eintragen, alle anderen tragen sich mit ihrer Distanz dazu ein. Einzelne oder alle eigenen Rennen lassen sich als Kalenderdatei (ICS) in den eigenen Kalender übernehmen, und aus einem Rennen entsteht auf Wunsch direkt ein Trainingsplan. Nach dem Rennen stehen die Zeiten aus den eingetragenen Läufen dabei.
 
 Noch nicht enthalten: Herzfrequenzzonen, Trainingsbelastung und Rennzeit-Prognosen aus dem Laufplaner.
@@ -34,10 +36,10 @@ Dann [localhost:3000](http://localhost:3000) öffnen. Tests (Node 22): `npm test
 1. In der [Firebase-Konsole](https://console.firebase.google.com/) ein neues Projekt (z. B. `laufrudel`) **ohne Abrechnung (Spark)** anlegen und eine Web-App registrieren.
 2. **Authentication → E-Mail/Passwort** aktivieren. Unter Einstellungen → Autorisierte Domains `crsone72.github.io` eintragen.
 3. **Firestore** (EU-Standort, Produktionsmodus) anlegen und den Inhalt von [firestore.rules](firestore.rules) im Rules-Editor veröffentlichen.
-4. Eigenes Konto unter Authentication anlegen und in Firestore das Dokument `allowedUsers/<DEINE_UID>` mit den Feldern `enabled = true` und `admin = true` (beide Typ boolean) erstellen. Mit `admin` lassen sich Freunde direkt in der App freischalten.
+4. Eigenes Konto unter Authentication anlegen und in Firestore das Dokument `allowedUsers/<DEINE_UID>` mit den Feldern `enabled = true` und `admin = true` (beide Typ boolean) erstellen. Mit `admin` bist du Leitwolf bzw. Leitwölfin und kannst Freunde direkt in der App freischalten.
 5. Die öffentliche Webkonfiguration (apiKey, authDomain, projectId, appId) als JSON im Repository unter **Settings → Secrets and variables → Actions → Variables** als `FIREBASE_WEB_CONFIG` hinterlegen. Lokal kann man sie alternativ direkt in `firebase-config.js` eintragen.
 
-**Freund einladen:** Unter Konto „Einladung teilen“ und den Link verschicken. Wer sich darüber ein Konto anlegt, kann dir mit „Christian Bescheid geben“ eine fertige Nachricht schicken (WhatsApp, SMS …). Die Anfrage steht in der Übersicht, sobald du die App öffnest oder wieder in den Vordergrund holst: „Freischalten“ antippen, fertig. Zugang entziehen: das Dokument `allowedUsers/<UID>` in der Konsole löschen.
+**Freund einladen:** Unter Konto „Einladung teilen“ und den Link verschicken. Wer sich darüber ein Konto anlegt, kann dir mit „Bescheid geben“ eine fertige Nachricht schicken (WhatsApp, SMS …). Die Anfrage steht in der Übersicht, sobald du die App öffnest oder wieder in den Vordergrund holst: „Freischalten“ antippen, fertig. Zugang entziehen: das Dokument `allowedUsers/<UID>` in der Konsole löschen.
 
 ## GitHub Pages
 

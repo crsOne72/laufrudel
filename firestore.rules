@@ -1,7 +1,8 @@
 rules_version = '2';
 // Laufrudel – geschlossener Kreis. Zugang hat nur, wessen UID als Dokument
 // in allowedUsers existiert (anlegen = freischalten, löschen = Zugang entziehen).
-// Steht dort `admin: true` (nur in der Konsole setzbar), darf diese Person in der App freischalten.
+// Steht dort `admin: true`, ist diese Person Leitwolf bzw. Leitwölfin: Sie schaltet frei, ruft Rudel-Challenges
+// aus und kann die Rolle weitergeben. Die erste Person mit dieser Rolle wird in der Konsole eingetragen.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
@@ -15,10 +16,15 @@ service cloud.firestore {
     function optNumber(d, k) { return !(k in d) || d[k] is number; }
     function optString(d, k, max) { return !(k in d) || (d[k] is string && d[k].size() <= max); }
 
-    // Lesbar nur für die eigene UID (die App prüft so die Freischaltung). Admins schalten neue Leute frei,
-    // können aber keine weiteren Admins ernennen. Ändern und entziehen geht nur in der Konsole.
+    // Lesbar für die eigene UID (die App prüft so die Freischaltung), dazu sieht das Rudel, wer es leitet.
+    // Die Leitung schaltet neue Leute frei, kann andere dazuholen und die eigene Rolle abgeben. Anderen die
+    // Rolle oder den Zugang entziehen geht nur in der Konsole, damit niemand die übrigen aussperren kann.
     match /allowedUsers/{uid} {
       allow get: if signedIn() && request.auth.uid == uid;
+      allow get, list: if member() && resource.data.admin == true;
+      allow update: if admin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['admin'])
+        && request.resource.data.admin == (uid != request.auth.uid);
       allow create: if admin()
         && request.resource.data.keys().hasOnly(['enabled', 'name', 'added'])
         && request.resource.data.enabled == true
@@ -41,7 +47,8 @@ service cloud.firestore {
     match /profiles/{uid} {
       allow read: if member();
       allow create, update: if member() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['name', 'updated'])
+        && request.resource.data.keys().hasOnly(['name', 'form', 'updated'])
+        && (!('form' in request.resource.data) || request.resource.data.form == 'woelfin')
         && request.resource.data.name is string
         && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40;
     }
@@ -91,7 +98,8 @@ service cloud.firestore {
     }
 
     function validChallenge(d) {
-      return d.keys().hasOnly(['owner', 'title', 'description', 'kind', 'target', 'minKm', 'from', 'to', 'participants', 'created'])
+      return d.keys().hasOnly(['owner', 'title', 'description', 'kind', 'target', 'minKm', 'from', 'to', 'participants', 'created', 'pack'])
+        && (!('pack' in d) || d.pack == true)
         && d.title is string && d.title.size() > 0 && d.title.size() <= 80
         && optString(d, 'description', 500)
         && d.kind in ['distance', 'count', 'months']
@@ -103,18 +111,20 @@ service cloud.firestore {
     }
     match /challenges/{id} {
       allow read: if member();
+      // Rudel-Challenges (`pack`) ruft nur die Leitung aus. Beenden darf sie auch die Nachfolge.
       allow create: if member() && request.resource.data.owner == request.auth.uid
-        && validChallenge(request.resource.data);
+        && validChallenge(request.resource.data) && (!('pack' in request.resource.data) || admin());
       // Besitzer darf alles ändern (außer den Besitzer selbst) …
       allow update: if member() && resource.data.owner == request.auth.uid
-        && request.resource.data.owner == resource.data.owner && validChallenge(request.resource.data);
+        && request.resource.data.owner == resource.data.owner && validChallenge(request.resource.data)
+        && (request.resource.data.get('pack', false) == resource.data.get('pack', false) || admin());
       // … alle anderen dürfen nur sich selbst ein- oder austragen.
       allow update: if member()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['participants'])
         && request.resource.data.participants is list && request.resource.data.participants.size() <= 100
         && request.resource.data.participants.toSet().difference(resource.data.participants.toSet()).hasOnly([request.auth.uid])
         && resource.data.participants.toSet().difference(request.resource.data.participants.toSet()).hasOnly([request.auth.uid]);
-      allow delete: if member() && resource.data.owner == request.auth.uid;
+      allow delete: if member() && (resource.data.owner == request.auth.uid || (resource.data.get('pack', false) && admin()));
     }
 
     // Rennkalender: für alle sichtbar. `entries` hält fest, wer welche Distanz läuft (UID → km).

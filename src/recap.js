@@ -10,9 +10,9 @@ const sans = (size, weight = 400) => `${weight} ${size}px Inter, system-ui, sans
 
 const ROW = 56, HEAD = 104, LONGEST = 132, GAP = 20;
 const boxHeight = c => HEAD + c.rows.length * ROW + (c.more ? 40 : 0) + 14;
-export const recapHeight = recap => 856 + LONGEST + recap.challenges.reduce((s, c) => s + GAP + boxHeight(c), 0) + 56;
+export const recapHeight = recap => 856 + LONGEST + (recap.wolf ? LONGEST - 12 + GAP : 0) + recap.challenges.reduce((s, c) => s + GAP + boxHeight(c), 0) + 56;
 
-// recap: { eyebrow, date, km, stats: [[Wert, Name]], longest: { name, initials, tint, km, detail },
+// recap: { eyebrow, date, km, stats: [[Wert, Name]], wolf, longest: { name, initials, tint, value, label } (wolf darf fehlen),
 //          challenges: [{ title, kind, detail, rows: [{ name, value, share }], more }] }
 // images: { scene: Titelbild, wolf: [{ fill, path }] aus wolf.svg }
 export function drawRecap(ctx, recap, { scene, wolf }) {
@@ -64,17 +64,21 @@ export function drawRecap(ctx, recap, { scene, wolf }) {
     x += width + 34;
   });
 
-  // Längster Lauf
+  // Wolf der Woche und längster Lauf
   let y = 856 + 12;
-  box(EDGE, y, W - 2 * EDGE, LONGEST - 12, 24, PANEL);
-  const middle = y + (LONGEST - 12) / 2, name = EDGE + INNER + 90;
-  ctx.fillStyle = TINTS[recap.longest.tint]; ctx.beginPath(); ctx.arc(EDGE + INNER + 34, middle, 34, 0, 7); ctx.fill();
-  text(recap.longest.initials, EDGE + INNER + 34, middle + 10, sans(28, 700), '#121c24', 'center');
-  const far = text(recap.longest.km, right - INNER, middle + 23, display(68), '#fff', 'right');
-  const room = right - INNER - far - 30 - name;
-  text(fit(`Längster Lauf · ${recap.longest.detail}`, sans(25), room), name, middle - 13, sans(25), SOFT);
-  text(fit(recap.longest.name, sans(34, 700), room), name, middle + 28, sans(34, 700));
-  y += LONGEST - 12;
+  for (const p of [recap.wolf, recap.longest].filter(Boolean)) {
+    if (p !== (recap.wolf || recap.longest)) y += GAP;
+    box(EDGE, y, W - 2 * EDGE, LONGEST - 12, 24, PANEL);
+    if (p === recap.wolf) box(EDGE, y + 24, 8, LONGEST - 60, 4, ORANGE);
+    const middle = y + (LONGEST - 12) / 2, name = EDGE + INNER + 90;
+    ctx.fillStyle = TINTS[p.tint]; ctx.beginPath(); ctx.arc(EDGE + INNER + 34, middle, 34, 0, 7); ctx.fill();
+    text(p.initials, EDGE + INNER + 34, middle + 10, sans(28, 700), '#121c24', 'center');
+    const far = text(p.value, right - INNER, middle + 23, display(68), '#fff', 'right');
+    const room = right - INNER - far - 30 - name;
+    text(fit(p.label, sans(25), room), name, middle - 13, sans(25), SOFT);
+    text(fit(p.name, sans(34, 700), room), name, middle + 28, sans(34, 700));
+    y += LONGEST - 12;
+  }
 
   // Challenge-Stand
   for (const c of recap.challenges) {
