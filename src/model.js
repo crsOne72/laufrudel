@@ -693,6 +693,47 @@ export function raceResults(race, runs) {
   })).sort((a, b) => b.km - a.km || (a.run?.duration ?? Infinity) - (b.run?.duration ?? Infinity) || 0);
 }
 
+// ---------- Laufverabredungen ----------
+// "Sonntag 10 Uhr, 12 km locker, wer kommt mit?" `going` sind die UIDs der Zusagen, wer einlädt, steht immer darin.
+const MEETUP_KEYS = ['id', 'owner', 'date', 'time', 'km', 'effort', 'place', 'note', 'going', 'created', 'updated'];
+export const EFFORTS = {
+  locker: { label: 'Locker', text: 'locker' },
+  mittel: { label: 'Mittel', text: 'in mittlerem Tempo' },
+  flott: { label: 'Flott', text: 'flott' }
+};
+
+export function cleanMeetup(input) {
+  const m = {};
+  for (const k of MEETUP_KEYS) if (input[k] != null && input[k] !== '') m[k] = input[k];
+  if (!isIsoDate(m.date)) throw Error('Bitte ein gültiges Datum angeben.');
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(m.time ?? '')) throw Error('Bitte eine Uhrzeit angeben.');
+  m.km = +Number(String(m.km ?? '').trim().replace(',', '.')).toFixed(2);
+  if (!(m.km > 0 && m.km < 500)) throw Error('Distanz bitte in km angeben, z. B. 12.');
+  if (!Object.hasOwn(EFFORTS, m.effort)) throw Error('Bitte ein Tempo wählen.');
+  if (m.place != null) m.place = oneLine(m.place, 80);
+  if (m.note != null) m.note = String(m.note).trim().slice(0, 500);
+  for (const k of ['place', 'note']) if (!m[k]) delete m[k];
+  m.going = [...new Set(m.going || [])];
+  return m;
+}
+
+export const meetupStart = m => new Date(`${m.date}T${m.time}:00`);
+export const meetupTitle = m => `${km(m.km)} km ${EFFORTS[m.effort].text}`;
+// "10:00" → "10 Uhr", "09:30" → "9:30 Uhr"
+export const meetupTime = m => `${m.time.replace(/^0/, '').replace(/:00$/, '')} Uhr`;
+
+// Was noch ansteht, das Nächste zuerst. Bis zwei Stunden nach dem Start bleibt eine Verabredung stehen, für Nachzügler.
+export const comingMeetups = (meetups, now = new Date()) => meetups.filter(m => +meetupStart(m) + 2 * 36e5 > +now)
+  .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time) || a.created.localeCompare(b.created));
+
+// Der nächste Wochentag nach `ref` (0 = Sonntag … 6 = Samstag), nie `ref` selbst
+export const nextWeekday = (day, ref = today()) => add(ref, (day - dateOf(ref).getDay() + 6) % 7 + 1);
+
+// Einladung für WhatsApp und andere Nachrichten, der Link kommt dahinter
+export const meetupInvite = m => [
+  `Wer läuft mit? ${fmtDate(m.date, { weekday: 'long', day: 'numeric', month: 'long' })}, ${meetupTime(m)}: ${meetupTitle(m)}.`,
+  m.place && `Treffpunkt: ${m.place}`, m.note, 'Hier kannst du zusagen:'].filter(Boolean).join('\n');
+
 // ---------- Kalenderdatei (ICS, RFC 5545) ----------
 const icsText = s => String(s).replace(/\\/g, '\\\\').replace(/([;,])/g, '\\$1').replace(/\r\n?|\n/g, '\\n');
 // Zeilen dürfen höchstens 75 Bytes lang sein; Umlaute und Emojis werden dabei nicht zerteilt.

@@ -231,6 +231,12 @@ fieldset{border:0;margin:0;padding:0;min-width:0}legend{font-size:.89rem;font-we
 .runners li{min-height:52px}.runners li+li{border-top:1px solid var(--line)}.runners .avatar{width:34px;height:34px;font-size:.85rem}
 .racefoot{margin-top:20px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}.days.dists{grid-template-columns:repeat(4,auto)}.dists span{padding:0 8px;white-space:nowrap}
 
+/* ---------- Laufverabredungen ---------- */
+#meetups:not(:empty){margin-top:27px}#newMeetup{min-height:41px;padding:0 14px;font-size:.875rem}#newMeetup .ico{width:17px}
+.meetups{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:14px}
+.meetup .stack.stack:not([role]){min-width:0;padding-left:6px}.meetup .stack.stack:not([role]) small{margin-left:8px}.meetup .chfoot{min-height:40px;margin:0}
+.goingrow{margin-top:18px}.efforts{grid-template-columns:repeat(3,1fr)}.efforts span{font-weight:700}
+
 /* ---------- Kleinere Bildschirme ---------- */
 @media(max-width:1120px){
   .top{gap:16px}.brand{font-size:1.75rem}.brand img{width:42px}nav{gap:20px}
@@ -272,6 +278,7 @@ fieldset{border:0;margin:0;padding:0;min-width:0}legend{font-size:.89rem;font-we
   .metrics{display:grid;grid-template-columns:repeat(3,auto);justify-content:space-between}.metrics>div{padding:0 0 0 14px}.metrics>div:nth-child(3n+1){padding-left:0;border:0}.metrics b{font-size:1.11rem}.metrics b span{font-size:.76rem}
   .card{padding:18px}.tiles{grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}.tile{padding:14px 16px}.tile strong{font-size:1.8rem}
   .week summary{flex-wrap:wrap;gap:8px 12px;padding:14px 16px}.wname{flex:1;min-width:0}.tags{order:1;flex:1 0 100%}.tags{margin-top:2px}.sessions{padding:0 16px 6px}.nexttraining{padding:12px 16px}.phasehint{margin-top:-6px}
+  #newMeetup .long{display:none}#newMeetup{text-transform:capitalize;padding:0 12px}
   .days.dists{grid-template-columns:1fr 1fr}.race{padding:17px}
   .space{margin:24px 0 12px}dialog{padding:20px}.form.inline{grid-template-columns:1fr 1fr}.form.inline button{grid-column:1/-1}
   table{font-size:.86rem}th,td{padding:.55rem .25rem}th:first-child,td:last-child{white-space:normal}td span{white-space:nowrap}
