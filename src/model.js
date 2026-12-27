@@ -463,6 +463,27 @@ export function hmSeries(owner, year = 2027) {
   });
 }
 
+// ---------- Rudel-Wochenrückblick ----------
+// Sonntags geht es um die laufende Woche, an allen anderen Tagen um die letzte volle.
+export const recapWeek = (ref = today()) => dateOf(ref).getDay() === 0 ? monday(ref) : add(monday(ref), -7);
+
+// Summen des ganzen Rudels in der Woche ab `week` (Montag) und ihr längster Lauf (null ohne Läufe).
+// Bei gleicher Distanz zählt, wer sie zuerst gelaufen ist.
+export function packWeek(runs, week) {
+  const own = runs.filter(r => monday(r.date) === week);
+  const longest = own.reduce((best, r) => !best || r.km > best.km || (r.km === best.km && byNewest(r, best) > 0) ? r : best, null);
+  return { ...volume(own, [week], () => week)[0], runners: new Set(own.map(r => r.owner)).size, longest };
+}
+
+// Challenges, die in der Woche liefen, mit dem Stand an ihrem letzten Tag. Die mit den meisten Teilnehmern
+// zuerst, dann die, die am ehesten endet.
+export function recapChallenges(challenges, runs, week) {
+  const end = add(week, 6), until = runs.filter(r => r.date <= end);
+  return challenges.filter(c => c.participants.length && c.from <= end && c.to >= week)
+    .sort((a, b) => b.participants.length - a.participants.length || a.to.localeCompare(b.to) || a.title.localeCompare(b.title, 'de'))
+    .map(c => ({ challenge: c, standing: progress(c, until) }));
+}
+
 // ---------- Trainingsplan ----------
 // Portiert aus dem Laufplaner (trainingsplan/plan_generator.py): Basis → Aufbau → Wettkampf → Taper,
 // jede vierte Woche ruhiger, drei Leistungsstufen. Neu sind frei wählbare Lauftage und lange Läufe,

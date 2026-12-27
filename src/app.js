@@ -4,6 +4,7 @@ import { readFile, runFromText, garminLink, sha256 } from './importer.js';
 import { readScreenshot } from './screenshot.js';
 import { takeShared } from './share.js';
 import * as garmin from './garmin.js';
+import { drawRecap, recapHeight, RECAP_WIDTH, RECAP_FONTS } from './recap.js';
 import {
   cleanRun, editRun, cleanChallenge, sameActivity, byNewest, progress, hmSeries, monday,
   challengeSpan, KINDS, today, add, fmtDate, km, clock, paceClock, seconds,
@@ -13,7 +14,8 @@ import {
   RACES, cleanRace, parseDistances, raceLabel, byRaceDay, nextRace, raceCountdown, goalFor, raceResults, raceCalendar, trackPaths, withoutTrack, trialRest,
   typedDuration, typedSeconds, likelyTwin, knownRun, authMessage,
   iso, cleanComment, groupReactions, likedBy, COMMENT_MAX,
-  EFFORTS, cleanMeetup, meetupStart, meetupTitle, meetupTime, comingMeetups, nextWeekday, meetupInvite
+  EFFORTS, cleanMeetup, meetupStart, meetupTitle, meetupTime, comingMeetups, nextWeekday, meetupInvite,
+  recapWeek, packWeek, recapChallenges
 } from './model.js';
 
 const $ = s => document.querySelector(s);
@@ -62,7 +64,8 @@ const ICONS = {
 const icon = k => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[k]}"/></svg>`;
 const n1 = n => km(+n.toFixed(1));
 // Farbe hängt an der UID und bleibt deshalb auch bei Namensänderungen gleich
-const avatar = uid => `<span class="avatar a${[...String(uid)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 6}" aria-hidden="true">${esc(initials(state.profiles[uid]?.name))}</span>`;
+const tint = uid => [...String(uid)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 6;
+const avatar = uid => `<span class="avatar a${tint(uid)}" aria-hidden="true">${esc(initials(state.profiles[uid]?.name))}</span>`;
 const you = uid => uid === state.user?.uid ? ' (du)' : '';
 const meter = (share, cls = '') => `<span class="meter ${cls}"><i style="width:${(Math.min(1, share) * 100).toFixed(1)}%"></i></span>`;
 const banner = (title, text, actions = '') => `<section class="hero slim"><div><h1><i class="slash"></i>${title}</h1><p>${text}</p></div>${actions ? `<div class="actions">${actions}</div>` : ''}</section>`;
@@ -300,7 +303,8 @@ function viewFeed() {
         ${runs.length ? `<ul class="feed">${runs.slice(0, feed.limit).map(runCard).join('')}</ul>`
           : `<p class="panel empty">${state.runs.length ? 'Keine Läufe in dieser Auswahl.' : 'Noch keine Läufe. Trag deinen ersten Lauf ein, von Hand, per Screenshot aus deiner Lauf-App oder als Datei.'}</p>`}
         ${runs.length > feed.limit ? '<button class="secondary wide" id="moreRuns">Weitere Läufe anzeigen</button>' : ''}</section>
-      <section class="col-roster"><div class="sectionhead"><h2>${icon('people')}Dein Rudel</h2><small>Diese Woche</small></div>${roster()}</section>
+      <section class="col-roster"><div class="sectionhead"><h2>${icon('people')}Dein Rudel</h2><small>Diese Woche</small></div>${roster()}
+        <button class="secondary wide recapopen" data-recap>${icon('image')}Wochenrückblick teilen</button></section>
     </div>`;
   if ($('#garminSync')) $('#garminSync').onclick = () => guarded(() => syncGarmin());
   if ($('#trackSync')) $('#trackSync').onclick = () => guarded(() => syncGarmin(missingRange()));
@@ -312,6 +316,7 @@ function viewFeed() {
     const next = app.querySelectorAll('.run')[first]; if (next) { next.tabIndex = -1; next.focus({ preventScroll: true }); }
   };
   app.querySelectorAll('[data-edit-run]').forEach(b => b.onclick = () => { const r = state.runs.find(x => x.id === b.dataset.editRun && isMine(x)); if (r) editDialog(r); });
+  app.querySelectorAll('[data-recap]').forEach(b => b.onclick = () => guarded(recapDialog));
   drawMeetups(); bindChallenges(); bindRaces(); bindReactions(runs.slice(0, feed.limit));
 }
 
@@ -728,6 +733,89 @@ function challengeDialog() {
   };
 }
 
+// ---------- Rudel-Wochenrückblick ----------
+// Zum Wochenwechsel (Sonntag und Montag) steht der Rückblick oben in der Übersicht, sonst nur unter „Dein Rudel“
+function recapHint() {
+  const w = [0, 1].includes(dateOf(today()).getDay()) && packWeek(state.weekRuns, recapWeek());
+  return w && w.runs ? `<button class="panel nexttraining" data-recap><span class="daymark recapmark">${icon('image')}</span>
+    <span><small>Rudel-Wochenrückblick</small><b>${n1(w.km)} km gemeinsam</b></span><span class="more">Ansehen</span></button>` : '';
+}
+
+let recapImages; // Titelbild und Logo, erst beim ersten Rückblick geladen
+const loadRecapImages = () => recapImages ||= (async () => {
+  const scene = new Image(), url = p => new URL(p, document.baseURI).href;
+  scene.src = url('./assets/ruhr.webp');
+  const [svg] = await Promise.all([fetch(url('./assets/wolf.svg')).then(r => { if (!r.ok) throw Error('Das Logo ließ sich nicht laden.'); return r.text(); }), scene.decode(), ...RECAP_FONTS.map(f => document.fonts.load(f))]);
+  const wolf = [...new DOMParser().parseFromString(svg, 'image/svg+xml').querySelectorAll('path')].map(p => ({ fill: p.getAttribute('fill'), path: new Path2D(p.getAttribute('d')) }));
+  return { scene, wolf };
+})().catch(e => { recapImages = null; throw e; });
+
+// Frisch laden: Die App kann seit Tagen offen sein, und das Bild soll auch die neuesten Läufe der anderen zeigen
+async function loadRecap() {
+  const now = monday(today()), last = add(now, -7), { store } = state;
+  const [profiles, challenges] = await Promise.all([store.profiles(), store.challenges()]);
+  const running = challenges.filter(c => c.from <= add(now, 6) && c.to >= last);
+  const runs = await store.runsBetween(running.reduce((from, c) => c.from < from ? c.from : from, last), add(now, 6));
+  return { now, last, profiles, challenges: running, runs };
+}
+
+// Fertige Texte für das Bild, höchstens zwei Challenges mit den besten fünf bzw. je drei
+const ONE = { count: 'Lauf', months: 'Monat' }; // Einzahl zu KINDS
+function recapContent({ now, profiles, challenges, runs }, week) {
+  const w = packWeek(runs, week), l = w.longest, who = uid => profiles[uid]?.name || 'Unbekannt';
+  const list = recapChallenges(challenges, runs, week).slice(0, 2), top = list.length > 1 ? 3 : 5;
+  return {
+    eyebrow: week === now && dateOf(today()).getDay() ? 'Unsere Woche bisher' : 'Unsere Woche', date: weekRange(week), km: n1(w.km),
+    stats: [[String(w.runs), w.runs === 1 ? 'Lauf' : 'Läufe'], [String(w.runners), w.runners === 1 ? 'Person' : 'Leute'], ...(w.duration ? [[clock(w.duration), 'Laufzeit']] : [])],
+    longest: { name: who(l.owner), initials: initials(profiles[l.owner]?.name), tint: tint(l.owner), km: `${n1(l.km)} km`, detail: fmtDate(l.date, { weekday: 'long' }) },
+    challenges: list.map(({ challenge: c, standing }) => ({
+      title: c.title, kind: c.kind, detail: `Challenge-Stand · Ziel: ${km(c.target)} ${KINDS[c.kind].unit} · bis ${longDate(c.to)}`,
+      rows: standing.slice(0, top).map(p => ({ name: who(p.uid), share: p.share, value: `${km(p.value)} ${p.value === 1 && ONE[c.kind] || KINDS[c.kind].unit}${p.done ? ' ✓' : ''}` })),
+      more: standing.length > top ? `und ${standing.length - top} ${standing.length - top === 1 ? 'weitere Person' : 'weitere'} dabei` : ''
+    }))
+  };
+}
+
+async function recapDialog() {
+  openModal('Rudel-Wochenrückblick', '<p class="muted" id="recap">Das Bild wird vorbereitet …</p>');
+  const mark = $('#recap'), open = () => mark.isConnected && modal.open;
+  let data;
+  try { [data] = await Promise.all([loadRecap(), loadRecapImages()]); } catch (e) { if (open()) closeModal(); throw e; }
+  if (!open()) return;
+  const has = week => packWeek(data.runs, week).runs > 0, usual = recapWeek(), other = usual === data.now ? data.last : data.now;
+  await showRecap(data, !has(usual) && has(other) ? other : usual);
+}
+
+let recapUrl; // Adresse des gezeigten Bildes, das vorige wird beim nächsten freigegeben
+async function showRecap(data, week) {
+  const choice = (key, label) => `<button class="secondary" data-week="${key}" aria-pressed="${key === week}">${label}</button>`;
+  const filled = packWeek(data.runs, week).runs > 0;
+  $('#body').innerHTML = `<div class="choices recapweeks" id="recap">${choice(data.last, 'Letzte Woche')}${choice(data.now, 'Diese Woche')}</div>
+    ${filled ? '<div class="recapimage"><p class="empty">Das Bild wird gezeichnet …</p></div><div class="actions" id="recapActions"></div>' : '<p class="empty">In dieser Woche ist noch niemand gelaufen.</p>'}`;
+  const mark = $('#recap');
+  mark.querySelectorAll('[data-week]').forEach(b => b.onclick = () => guarded(async () => { await showRecap(data, b.dataset.week); $(`[data-week="${b.dataset.week}"]`)?.focus(); }));
+  if (!filled) return;
+
+  const content = recapContent(data, week), canvas = document.createElement('canvas');
+  canvas.width = RECAP_WIDTH; canvas.height = recapHeight(content);
+  drawRecap(canvas.getContext('2d'), content, await loadRecapImages());
+  // Das fertige Bild muss vor dem Tippen bereitliegen: Teilen und Kopieren erlaubt der Browser nur direkt danach
+  // (toDataURL statt toBlob und convertToBlob: Beide brauchen in Chrome beim Wochenwechsel manchmal fast 7 Sekunden)
+  const blob = await (await fetch(canvas.toDataURL('image/png'))).blob();
+  if (!mark.isConnected || !modal.open) return;
+  const file = new File([blob], `Laufrudel Woche ${week}.png`, { type: 'image/png' }), url = URL.createObjectURL(blob);
+  const image = new Image(canvas.width, canvas.height);
+  image.src = url; image.alt = `${content.eyebrow}, ${content.date}: ${content.km} km gemeinsam. Längster Lauf: ${content.longest.name}, ${content.longest.km}.`
+    + content.challenges.map(c => ` ${c.title}: ${c.rows.map(r => `${r.name} ${r.value}`).join(', ')}.`).join('');
+  $('.recapimage').replaceChildren(image);
+  URL.revokeObjectURL(recapUrl); recapUrl = url;
+  const canShare = touch && !!navigator.canShare?.({ files: [file] }), canCopy = !canShare && !!navigator.clipboard?.write && 'ClipboardItem' in window;
+  $('#recapActions').innerHTML = `${canShare ? `<button class="primary" id="recapShare">${icon('share')}Bild teilen</button>` : canCopy ? '<button class="primary" id="recapCopy">Bild kopieren</button>' : ''}
+    <a class="button ${canShare || canCopy ? 'secondary' : 'primary'}" href="${url}" download="${esc(file.name)}">Bild speichern</a>`;
+  if (canShare) $('#recapShare').onclick = () => guarded(async () => { try { await navigator.share({ files: [file] }); } catch (e) { if (e.name !== 'AbortError') throw e; } });
+  if (canCopy) $('#recapCopy').onclick = () => guarded(async () => { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); notice('Bild kopiert. Füg es in WhatsApp in eure Gruppe ein.'); });
+}
+
 // ---------- Laufverabredungen ----------
 const meetupLimit = 3;
 let allMeetups = false; // „Alle anzeigen“ angetippt
@@ -866,7 +954,7 @@ const sessionDay = date => date === today() ? 'Heute' : date === add(today(), 1)
 const countdown = date => { const n = Math.round((dateOf(date) - dateOf(today())) / 864e5); return n > 1 ? `Noch ${n} Tage` : n === 1 ? 'Morgen ist es so weit' : n === 0 ? 'Heute ist es so weit' : 'Der Zieltag ist vorbei'; };
 
 // Übersicht: nächste Trainingseinheit und nächstes Rennen nebeneinander
-const upNext = () => { const items = nextTraining() + nextRaceHint(); return items && `<div class="upnext">${items}</div>`; };
+const upNext = () => { const items = nextTraining() + nextRaceHint() + recapHint(); return items && `<div class="upnext">${items}</div>`; };
 
 // Hinweis auf die nächste Einheit in der Übersicht
 function nextTraining() {
