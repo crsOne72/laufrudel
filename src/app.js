@@ -4,6 +4,7 @@ import { readFile, runFromText, garminLink, sha256 } from './importer.js';
 import { readScreenshot } from './screenshot.js';
 import { takeShared } from './share.js';
 import * as garmin from './garmin.js';
+import { guideChapters, guideFor } from './guide.js';
 import { drawRecap, recapHeight, RECAP_WIDTH, RECAP_FONTS } from './recap.js';
 import {
   cleanRun, editRun, cleanChallenge, sameActivity, byNewest, progress, hmSeries, monday,
@@ -59,6 +60,7 @@ const ICONS = {
   trophy: 'M7 3H17V9C17 17 7 17 7 9ZM7 5H3V7Q3 12 8 12M17 5H21V7Q21 12 16 12M12 15V20M7 21H17',
   plus: 'M12 5V19M5 12H19', down: 'm6 9 6 6 6-6', pulse: 'M2 12H7L10 3L14 21L17 12H22',
   filter: 'M3 7H8M12 7H21M3 17H13M17 17H21M8 5H12V9H8ZM13 15H17V19H13Z',
+  chart: 'M4 20V13M11.5 20V4M19 20V9', phone: 'M7 2.5H17V21.5H7ZM10.5 18.5H13.5', book: 'M12 6Q8 3 3 4.5V19Q8 17.5 12 20.5Q16 17.5 21 19V4.5Q16 3 12 6ZM12 6V20',
   crown: 'M4 18H20M4 14 3 6 8.5 10 12 4 15.5 10 21 6 20 14Z',
   flag: 'M5 21V4H20L16.5 9 20 14H5', people: 'M16 21V19Q16 15 12 15H6Q2 15 2 19V21M13 7A4 4 0 1 1 5 7A4 4 0 1 1 13 7M17 3Q23 7 17 11M19 15Q22 16 22 21',
   edit: 'M4 20H8L20 8L16 4L4 16ZM13 7L17 11', check: 'm5 12 5 5L20 7', calendar: 'M4 5H20V21H4ZM4 10H20M8 3V7M16 3V7', sync: 'M20 11A8 8 0 0 0 5 8M4 4V8H8M4 13A8 8 0 0 0 19 16M20 20V16H16'
@@ -76,7 +78,9 @@ const titles = uid => {
 };
 const who = uid => `<span class="who"><b>${esc(nameOf(uid))}${you(uid)}</b>${titles(uid)}</span>`;
 const meter = (share, cls = '') => `<span class="meter ${cls}"><i style="width:${(Math.min(1, share) * 100).toFixed(1)}%"></i></span>`;
-const banner = (title, text, actions = '') => `<section class="hero slim"><div><h1><i class="slash"></i>${title}</h1><p>${text}</p></div>${actions ? `<div class="actions">${actions}</div>` : ''}</section>`;
+// Fragezeichen im Titelbild: führt auf jeder Seite zum passenden Kapitel der Anleitung
+const helpLink = () => { const id = guideFor(route()) || (views[page()] ? '' : guideFor('feed')); return id ? `<a class="help" href="#anleitung/${id}" aria-label="Anleitung zu dieser Seite" title="Anleitung zu dieser Seite">?</a>` : ''; };
+const banner = (title, text, actions = '') => `<section class="hero slim">${helpLink()}<div><h1><i class="slash"></i>${title}</h1><p>${text}</p></div>${actions ? `<div class="actions">${actions}</div>` : ''}</section>`;
 
 // ---------- Laden ----------
 // Fehlt in Firebase noch die Regel für Pläne, soll der Rest der App trotzdem laufen.
@@ -124,8 +128,9 @@ async function reload() {
 }
 
 // ---------- Ansichten ----------
-const views = { feed: viewFeed, challenges: viewChallenges, plan: viewPlan, rennen: viewRaces, analytik: viewAnalytics, konto: viewAccount };
+const views = { feed: viewFeed, challenges: viewChallenges, plan: viewPlan, rennen: viewRaces, analytik: viewAnalytics, konto: viewAccount, anleitung: viewGuide };
 const route = () => (location.hash.slice(1) || 'feed');
+const page = () => route().split('/')[0]; // „anleitung/training“ gehört zur Seite „anleitung“
 
 function render() {
   const r = route();
@@ -139,7 +144,7 @@ function render() {
   $('.account').innerHTML = member ? avatar(state.user.uid) + icon('down') : '';
   $('#mode').textContent = state.store?.mode === 'cloud' ? 'Rudel-Modus (Firebase)' : 'Probemodus: nur dieser Browser';
   if (!state.user || !state.allowed) return viewAccount();
-  (views[r] || viewFeed)();
+  (views[page()] || viewFeed)();
 }
 
 function dayName(date) {
@@ -288,7 +293,7 @@ function weekHero() {
   const w = weekSummary(state.weekRuns.filter(isMine)), planned = myWeeks().find(x => x.key === w.key)?.planned;
   // Mit Trainingsplan zählt das Wochenziel, sonst der Vergleich mit den letzten vier Wochen
   const goal = planned || w.avg, share = goal ? w.km / goal : 0;
-  return `<section class="hero week"><div>
+  return `<section class="hero week">${helpLink()}<div>
     <div class="weekline"><h1 class="eyebrow"><i class="slash"></i>Deine Woche</h1><span class="date">${weekRange(w.key)}</span></div>
     <div class="distance">${n1(w.km)}<span>km</span></div>
     <div class="summary"><div><b>${w.runs}</b><small>${w.runs === 1 ? 'Lauf' : 'Läufe'}</small></div><div><b>${w.duration ? clock(w.duration) : '—'}</b><small>Laufzeit</small></div><div><b>${w.pace ? paceClock(w.pace) + ' /km' : '—'}</b><small>Ø Pace</small></div></div>
@@ -310,7 +315,7 @@ function viewFeed() {
   const open = state.challenges.filter(c => challengePhase(c).phase !== 'over').sort(byStart);
   const joined = open.filter(isIn), shown = (joined.length ? joined : open).slice(0, 2);
   const option = (value, label) => `<option value="${esc(value)}"${feed.owner === value ? ' selected' : ''}>${esc(label)}</option>`;
-  app.innerHTML = `${wrongBuild()}${rulesHint()}${requestBox()}${trialHint()}${installHint()}${weekHero()}${upNext()}${garminReminder()}${trackHint()}
+  app.innerHTML = `${wrongBuild()}${rulesHint()}${requestBox()}${trialHint()}${guideHint() || installHint()}${weekHero()}${upNext()}${garminReminder()}${trackHint()}
     <section id="meetups"></section>
     <div class="columns">
       <section class="col-challenges"><div class="sectionhead"><h2>${icon('trophy')}Challenges</h2><a class="more" href="#challenges">Alle ansehen</a></div>
@@ -326,7 +331,7 @@ function viewFeed() {
     </div>`;
   if ($('#garminSync')) $('#garminSync').onclick = () => guarded(() => syncGarmin());
   if ($('#trackSync')) $('#trackSync').onclick = () => guarded(() => syncGarmin(missingRange()));
-  bindTrial(); bindRequests(); bindInstall();
+  bindTrial(); bindRequests(); bindInstall(); bindGuideHint();
   $('#filter').onchange = e => { Object.assign(feed, { owner: e.target.value, limit: PAGE }); render(); $('#filter').focus(); };
   if ($('#moreRuns')) $('#moreRuns').onclick = () => {
     const first = feed.limit; feed.limit += PAGE * 2; render();
@@ -1441,6 +1446,7 @@ function viewAccount() {
   const name = state.profiles[state.user.uid]?.name || '';
   app.innerHTML = `<section class="card narrow"><h1>Konto</h1>
     <div class="person">${avatar(state.user.uid)}<b>${esc(name || 'Noch ohne Namen')}</b></div>
+    <a class="panel nexttraining guidelink" href="#anleitung"><span class="daymark recapmark">${icon('book')}</span><span><small>So geht Laufrudel</small><b>Anleitung</b></span><span class="more">Öffnen</span></a>
     <p class="muted">${s.mode === 'cloud' ? `Angemeldet als ${esc(state.user.email)}` : 'Probemodus: Deine Daten bleiben nur in diesem Browser. Für das gemeinsame Rudel wird Firebase eingerichtet (siehe README).'}</p>
     <form id="profile" class="form"><label>Anzeigename im Rudel<input name="name" maxlength="40" value="${esc(name)}" required></label>
       ${s.mode === 'cloud' && !state.leadsBlocked ? `<label>So heißen deine Titel<select name="form">${Object.entries(WOLF_FORMS).map(([k, f]) => `<option value="${k}"${f === wolfForm(state.profiles[state.user.uid]) ? ' selected' : ''}>${f.lead}, ${f.week}</option>`).join('')}</select></label>` : ''}
@@ -1615,6 +1621,69 @@ document.addEventListener('visibilitychange', async () => {
   } catch (e) { console.warn('Nachladen', e); } finally { checking = false; }
 });
 
+// ---------- Anleitung ----------
+// Rundgang (Schritt für Schritt, öffnet sich nach dem Freischalten) und Seite zum Nachschlagen. Texte in guide.js
+const GUIDE_SEEN = 'laufrudel.anleitungGesehen';
+const GUIDE_ACTIONS = {
+  addRun: () => manualDialog(),
+  appHelp: () => appHelpDialog(),
+  meetup: () => meetupDialog(),
+  wolf: () => wolfDialog(monday(today())),
+  recap: () => guarded(recapDialog)
+};
+const chapters = () => guideChapters({ reactions: !reactions.blocked, meetups: !state.meetupsBlocked, plans: !state.planBlocked, races: !state.racesBlocked, lead: state.admin });
+const guidePoints = c => `<p>${c.lead}</p><ul class="guidepoints">${c.points.map(([label, text]) => `<li><b>${label}</b> ${text}</li>`).join('')}</ul>`;
+const guideButton = ([label, target], cls) => target.startsWith('#') ? `<a class="button ${cls}" href="${target}">${label}</a>` : `<button class="${cls}" data-guide="${target}">${label}</button>`;
+
+function viewGuide() {
+  localStorage.setItem(GUIDE_SEEN, '1');
+  const list = chapters(), wanted = route().split('/')[1];
+  app.innerHTML = `${banner('Anleitung', 'Alles, was Laufrudel kann, der Reihe nach.', '<button class="primary" id="tour">Rundgang starten</button>')}
+    <div class="weeks guide">${list.map((c, i) => `<details class="panel week" id="kapitel-${c.id}"${c.id === wanted || (!wanted && !i) ? ' open' : ''}><summary>
+        <span class="daymark recapmark">${icon(c.icon)}</span><span class="wname"><b>${i + 1}. ${c.title}</b></span>${icon('down')}</summary>
+      <div class="guidebody">${guidePoints(c)}<div class="actions">${guideButton(c.go, 'secondary')}${c.more ? guideButton(c.more, 'link') : ''}</div></div></details>`).join('')}</div>`;
+  $('#tour').onclick = () => tourDialog();
+  app.querySelectorAll('[data-guide]').forEach(b => b.onclick = GUIDE_ACTIONS[b.dataset.guide]);
+}
+
+// Alle Schritte liegen übereinander, damit die Knöpfe beim Weiterblättern an derselben Stelle bleiben
+function tourDialog() {
+  localStorage.setItem(GUIDE_SEEN, '1');
+  const list = chapters(), name = state.profiles[state.user.uid]?.name;
+  const steps = [
+    { icon: 'people', title: state.store.mode === 'cloud' && name ? `Willkommen, ${esc(name)}!` : 'Willkommen!', html: `<p>Laufrudel ist euer gemeinsames Lauftagebuch. In ${list.length} kurzen Schritten siehst du, was du hier machen kannst.</p><p class="muted">Keine Zeit? Du kannst jederzeit abbrechen und später weiterlesen.</p>` },
+    ...list.map(c => ({ icon: c.icon, title: c.title, html: guidePoints(c) })),
+    { icon: 'check', title: 'Das war’s!', html: `<p>Am besten trägst du gleich deinen ersten Lauf ein.</p><p>Die Anleitung findest du jederzeit wieder: über das <span class="help still">?</span> oben rechts im Titelbild jeder Seite, ganz unten in der App und im Konto.</p>` }
+  ];
+  openModal('So geht Laufrudel', `<div class="toursteps" aria-live="polite">${steps.map(s => `<section class="tourstep"><div class="person"><span class="daymark recapmark">${icon(s.icon)}</span><h3>${s.title}</h3></div>${s.html}</section>`).join('')}</div>
+    <div class="tourfoot"><span class="small" id="tourCount"></span><div class="actions"><button class="secondary" id="tourBack">Zurück</button><button class="primary" id="tourNext"></button></div></div>`);
+  let at = 0;
+  const sections = document.querySelectorAll('.tourstep'), last = steps.length - 1;
+  const show = i => {
+    at = i; modal.scrollTop = 0;
+    sections.forEach((s, n) => s.classList.toggle('on', n === i));
+    $('#tourCount').innerHTML = `${i && i < last ? `Schritt ${i} von ${list.length}` : ''}${meter(i / last)}`;
+    $('#tourBack').textContent = i === last ? 'Fertig' : i ? 'Zurück' : 'Später';
+    $('#tourNext').textContent = i === last ? 'Lauf eintragen' : i ? 'Weiter' : 'Los geht’s';
+  };
+  // Wer vorher abbricht, erfährt, wo die Anleitung steht
+  modal.addEventListener('close', () => { if (at < last) notice('Die Anleitung findest du über das Fragezeichen oben rechts.'); }, { once: true });
+  $('#tourBack').onclick = () => at && at < last ? show(at - 1) : closeModal();
+  $('#tourNext').onclick = () => at < last ? show(at + 1) : manualDialog();
+  show(0); $('#tourNext').focus();
+}
+
+function guideHint() {
+  if (localStorage.getItem(GUIDE_SEEN)) return '';
+  return `<div class="panel hint first"><span><b>Neu im Rudel?</b><small>Der Rundgang zeigt dir der Reihe nach, was Laufrudel kann.</small></span>
+    <span class="actions"><button class="primary" id="guideStart">Rundgang starten</button><button class="secondary" id="guideOff">Ausblenden</button></span></div>`;
+}
+function bindGuideHint() {
+  if (!$('#guideStart')) return;
+  $('#guideStart').onclick = () => { tourDialog(); render(); };
+  $('#guideOff').onclick = () => { localStorage.setItem(GUIDE_SEEN, '1'); render(); notice('Die Anleitung findest du über das Fragezeichen oben rechts.'); };
+}
+
 // ---------- Als App aufs Handy ----------
 const HINT_OFF = 'laufrudel.installHinweisAus';
 const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -1744,7 +1813,7 @@ function bindGarmin() {
 document.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => { location.hash = b.dataset.nav; });
 $('#addRun').onclick = () => manualDialog();
 $('#close').onclick = closeModal;
-addEventListener('hashchange', () => { openInvitation(); render(); scrollTo(0, 0); if (state.allowed) guarded(openMeetupLink); });
+addEventListener('hashchange', () => { openInvitation(); render(); scrollTo(0, 0); if (page() === 'anleitung') $(`#kapitel-${CSS.escape(route().split('/')[1] || '')}`)?.scrollIntoView(); if (state.allowed) guarded(openMeetupLink); });
 
 // Einladungslink: gleich zum Konto-Anlegen
 function openInvitation() {
@@ -1759,11 +1828,14 @@ async function enter() {
   Object.assign(state, { allowed: access.allowed, admin: access.admin });
   if (!access.allowed) return false;
   await reload();
+  let welcomed = false;
   if (!state.profiles[user.uid]) {
-    if (access.name) { await store.setProfile({ name: access.name }); await reload(); notice(`Willkommen im Rudel, ${access.name}!`); }
+    if (access.name) { await store.setProfile({ name: access.name }); await reload(); welcomed = true; }
     else { location.hash = 'konto'; notice('Willkommen! Bitte zuerst einen Anzeigenamen festlegen.'); }
   }
   await openShared(); await openMeetupLink();
+  // Neu freigeschaltet: Rundgang. Wer über eine Einladung oder „Teilen“ kommt, findet ihn danach in der Übersicht
+  if (welcomed && state.user === user) { if (modal.open) notice(`Willkommen im Rudel, ${access.name}!`); else { tourDialog(); if (route() === 'feed') render(); } }
   return true;
 }
 

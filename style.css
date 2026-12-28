@@ -46,7 +46,7 @@ nav button{height:100%;color:#52606b;position:relative;font-size:.9375rem}
 nav button.active{color:var(--ink)}nav button.active .ico{color:var(--orange)}
 nav button.active::after{content:"";position:absolute;bottom:-1px;height:3px;width:100%;background:var(--orange);border-radius:4px}
 .account{gap:6px;border-radius:30px}.account>.ico{width:16px}.account.active .avatar{box-shadow:0 0 0 2px #fff,0 0 0 4px var(--orange)}
-.guest nav,.guest #addRun,.guest .account{display:none}
+.guest nav,.guest #addRun,.guest .account,.guest footer a{display:none}
 main.wrap{flex:1;padding:28px 0 0}
 footer.wrap{color:var(--muted);font-size:.83rem;text-align:center;padding:36px 0 48px}
 
@@ -250,6 +250,16 @@ fieldset{border:0;margin:0;padding:0;min-width:0}legend{font-size:.89rem;font-we
 .meetup .stack.stack:not([role]){min-width:0;padding-left:6px}.meetup .stack.stack:not([role]) small{margin-left:8px}.meetup .chfoot{min-height:40px;margin:0}
 .goingrow{margin-top:18px}.efforts{grid-template-columns:repeat(3,1fr)}.efforts span{font-weight:700}
 
+/* ---------- Anleitung ---------- */
+.help{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;font-weight:700;line-height:1;text-decoration:none;color:#fff;background:#0e171eb3;box-shadow:inset 0 0 0 1px #ffffff80}
+.hero>.help{position:absolute;top:14px;right:14px;z-index:1}.hero>.help::after{content:"";position:absolute;inset:-6px}.hero>.help:hover{background:#0e171e}
+.hero.slim .help~.actions{margin-right:34px}.help.still{display:inline-grid;width:24px;height:24px;font-size:.85rem;background:var(--night);vertical-align:middle}
+.narrow>.guidelink{margin:0 0 4px}.guide{margin-top:20px}.guide .week{scroll-margin-top:14px}.guide .wname{flex:1;min-width:0}
+.guidebody{padding:0 20px 20px 76px}.guidebody>p{margin-top:0}.guidebody .actions{margin-top:16px;gap:4px 18px}
+.guidepoints{display:grid;gap:10px}.guidepoints li{border-left:3px solid var(--orange);padding-left:12px;font-size:.95rem}.guidepoints b{display:block}
+.toursteps{display:grid;padding-bottom:10px}.tourstep{grid-area:1/1;visibility:hidden}.tourstep.on{visibility:visible}.tourstep h3{font-size:1.3rem;margin:0}
+.tourfoot{position:sticky;bottom:-26px;background:#fff;margin:14px 0 -26px;padding:8px 0 26px}.tourfoot::before{content:"";position:absolute;inset:-22px 0 100%;background:linear-gradient(#fff0,#fff);pointer-events:none}.tourfoot .small{display:grid;gap:6px;margin-bottom:14px}
+
 /* ---------- Kleinere Bildschirme ---------- */
 @media(max-width:1120px){
   .top{gap:16px}.brand{font-size:1.75rem}.brand img{width:42px}nav{gap:20px}
@@ -292,6 +302,7 @@ fieldset{border:0;margin:0;padding:0;min-width:0}legend{font-size:.89rem;font-we
   .card{padding:18px}.tiles{grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}.tile{padding:14px 16px}.tile strong{font-size:1.8rem}
   .week summary{flex-wrap:wrap;gap:8px 12px;padding:14px 16px}.wname{flex:1;min-width:0}.tags{order:1;flex:1 0 100%}.tags{margin-top:2px}.sessions{padding:0 16px 6px}.nexttraining{padding:12px 16px}.phasehint{margin-top:-6px}
   #newMeetup .long{display:none}#newMeetup{text-transform:capitalize;padding:0 12px}
+  .hero.slim .help~.actions{margin-right:0}.guidebody{padding:0 16px 16px}.guide .week summary{flex-wrap:nowrap}.tourstep .guidepoints{gap:8px}.tourstep li{font-size:.9rem;line-height:1.42}.tourfoot{bottom:-20px;margin-bottom:-20px;padding-bottom:20px}
   .days.dists{grid-template-columns:1fr 1fr}.race{padding:17px}
   .space{margin:24px 0 12px}dialog{padding:20px}.form.inline{grid-template-columns:1fr 1fr}.form.inline button{grid-column:1/-1}
   table{font-size:.86rem}th,td{padding:.55rem .25rem}th:first-child,td:last-child{white-space:normal}td span{white-space:nowrap}

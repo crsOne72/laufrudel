@@ -1,0 +1,66 @@
+// Texte der Anleitung, in der Reihenfolge für neue Rudelmitglieder. Der Rundgang und die Seite „Anleitung“
+// zeigen dieselben Kapitel. Kommt eine Funktion dazu oder ändert sie sich, gehört sie auch hier hinein.
+//   page:  Hauptseite der App, deren Fragezeichen dieses Kapitel öffnet
+//   needs: nur zeigen, wenn das für die Person verfügbar ist (Schlüssel aus guideChapters)
+//   go:    [Beschriftung, Ziel], ein Ziel mit # ist eine Seite, sonst eine Aktion aus GUIDE_ACTIONS in app.js
+const CHAPTERS = [
+  { id: 'uebersicht', icon: 'pulse', page: 'feed', title: 'Deine Übersicht', lead: 'Hier startest du und siehst, was bei dir und im Rudel los ist.',
+    points: [['Deine Woche', 'Ganz oben stehen deine Kilometer, Laufzeit und Pace, verglichen mit deinem Wochenplan oder den vier Wochen davor.'],
+      ['Rudel-Feed', 'Alle Läufe, die neuesten zuerst. Über den Filter siehst du nur deine oder die einer Person.'],
+      ['Wer sieht was?', 'Deine Läufe sieht das ganze Rudel, aber niemand außerhalb. Deinen Trainingsplan siehst nur du.']],
+    go: ['Zur Übersicht', '#feed'] },
+  { id: 'eintragen', icon: 'plus', title: 'Läufe eintragen', lead: 'Tipp oben auf „Lauf eintragen“.',
+    points: [['Von Hand', 'Distanz, Dauer und Tag. Die Dauer geht ohne Doppelpunkt, 5230 wird zu 52:30.'],
+      ['Screenshot', 'Dein Gerät liest Distanz und Zeit aus dem Bild deiner Lauf-App. Das Bild bleibt bei dir.'],
+      ['Datei oder Garmin', 'FIT, TCX, GPX, CSV oder ZIP. Garmin richtest du am Rechner unter „Konto“ ein.'],
+      ['Vertippt?', 'Der Stift auf deiner Laufkarte ändert oder löscht den Lauf.']],
+    go: ['Lauf eintragen', 'addRun'], more: ['Läufe aus deiner Lauf-App holen', 'appHelp'] },
+  { id: 'reaktionen', icon: 'heart', needs: 'reactions', title: 'Anfeuern', lead: 'Unter jedem Lauf im Feed kannst du reagieren.',
+    points: [['Herz', 'Ein Tipp, und die Person sieht, dass dir der Lauf gefällt. Noch ein Tipp nimmt es zurück.'],
+      ['Kommentar', 'Die Sprechblase öffnet die Kommentare. Dort steht auch, wem der Lauf gefällt.']],
+    go: ['Zum Feed', '#feed'] },
+  { id: 'verabreden', icon: 'people', needs: 'meetups', title: 'Zusammen laufen', lead: 'In der Übersicht verabredet ihr euch zu gemeinsamen Läufen.',
+    points: [['Zusagen', 'Tipp bei einem Vorschlag auf „Bin dabei“. Absagen geht genauso leicht.'],
+      ['Selbst vorschlagen', '„Lauf verabreden“ fragt nach Tag, Uhrzeit, Distanz, Tempo und Treffpunkt.'],
+      ['Einladen', 'Schick den Link danach per WhatsApp. Laufrudel selbst verschickt keine Nachrichten.']],
+    go: ['Lauf verabreden', 'meetup'] },
+  { id: 'challenges', icon: 'trophy', page: 'challenges', title: 'Challenges', lead: 'Gemeinsame Ziele, zum Beispiel 100 km im Januar.',
+    points: [['Mitmachen', 'Ein Tipp auf „Mitmachen“ genügt. Bei Rudel-Challenges sind alle automatisch dabei.'],
+      ['Zählt von selbst', 'Jeder eingetragene Lauf zählt für alle passenden Challenges. Tipp auf den Namen, um den Stand im Rudel zu sehen.'],
+      ['Eigene anlegen', 'Gesammelt werden Kilometer, Läufe oder Monate mit einem Lauf.']],
+    go: ['Zu den Challenges', '#challenges'] },
+  { id: 'training', icon: 'calendar', page: 'plan', needs: 'plans', title: 'Dein Trainingsplan', lead: 'Ein Plan für 5 km, 10 km, Halbmarathon oder Marathon, den nur du siehst.',
+    points: [['Plan erstellen', 'Du wählst Ziel, Zieltag, Niveau und Lauftage. Es muss kein Rennen sein.'],
+      ['Hakt sich selbst ab', 'Deine eingetragenen Läufe erledigen die Einheiten. Die nächste steht in der Übersicht.'],
+      ['Passt es mal nicht?', 'Tipp auf eine Einheit, um sie zu verschieben, zu kürzen oder zu streichen.']],
+    go: ['Zum Training', '#plan'] },
+  { id: 'rennen', icon: 'flag', page: 'rennen', needs: 'races', title: 'Rennkalender', lead: 'Was steht an, und wer läuft wo mit?',
+    points: [['Dabei sein', 'Öffne ein Rennen und tipp auf deine Distanz. Fehlt eins, trag es für alle ein.'],
+      ['Kalender und Plan', 'Aus dem Rennen heraus übernimmst du den Termin in deinen Kalender oder erstellst einen passenden Trainingsplan.'],
+      ['Nach dem Rennen', 'Die Zeiten kommen aus den eingetragenen Läufen dazu.']],
+    go: ['Zu den Rennen', '#rennen'] },
+  { id: 'statistik', icon: 'chart', page: 'analytik', title: 'Deine Statistik', lead: 'So entwickelst du dich. Hier geht es nur um deine eigenen Läufe.',
+    points: [['Umfang', 'Kilometer pro Woche und Monat für die letzten zwölf Wochen und Monate.'],
+      ['Pace-Trend', 'Jeder Punkt ist ein Lauf, die Linie ist dein Schnitt der letzten 28 Tage. Weiter oben ist schneller.'],
+      ['Bestzeiten', 'Von 5 km bis Marathon, dazu dein längster Lauf und deine stärkste Woche.']],
+    go: ['Zur Statistik', '#analytik'] },
+  { id: 'wolf', icon: 'image', title: 'Wolf der Woche und Rückblick', lead: 'Jeden Montag wird die Vorwoche gefeiert.',
+    points: [['Der Titel', 'Es zählen Kilometer, Lauftage, gemeinsame Läufe und deine Steigerung. So gewinnt nicht immer, wer am meisten läuft.'],
+      ['Der Rückblick', '„Wochenrückblick teilen“ macht aus eurer Woche ein Bild für die WhatsApp-Gruppe.'],
+      ['Wo?', 'Beides steht in der Übersicht bei „Dein Rudel“.']],
+    go: ['Punkte ansehen', 'wolf'], more: ['Wochenrückblick öffnen', 'recap'] },
+  { id: 'konto', icon: 'phone', title: 'Konto und Handy', lead: 'Dein Kreis oben rechts führt zu deinem Konto.',
+    points: [['Dein Name', 'Ändere, wie du im Rudel heißt.'],
+      ['Als App', 'Leg Laufrudel auf den Startbildschirm, ganz ohne App Store. Wie das geht, steht im Konto.'],
+      ['Teilen auf Android', 'Ist Laufrudel installiert, schickst du Screenshots per „Teilen“ direkt an die App. Auf dem iPhone wählst du sie in Laufrudel aus.']],
+    go: ['Zum Konto', '#konto'] },
+  { id: 'leitung', icon: 'crown', needs: 'lead', title: 'Das Rudel leiten', lead: 'Dieses Kapitel sehen nur Leitwölfe und Leitwölfinnen.',
+    points: [['Einladen', 'Teil unter „Konto“ den Einladungslink. Wer sich anmeldet, erscheint in der Übersicht, und du tippst auf „Freischalten“.'],
+      ['Rudel-Challenge ausrufen', 'Setz beim Anlegen einer Challenge das Häkchen, dann sind alle dabei.'],
+      ['Rolle teilen', 'Unter „Konto“ gibst du die Leitung weiter oder teilst sie.']],
+    go: ['Zum Konto', '#konto'] }
+];
+
+// can: { reactions, meetups, plans, races, lead }, jeweils true, wenn verfügbar
+export const guideChapters = can => CHAPTERS.filter(c => !c.needs || can[c.needs]);
+export const guideFor = page => CHAPTERS.find(c => c.page === page)?.id || '';
