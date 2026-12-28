@@ -20,6 +20,7 @@ Privates Lauf- und Trainingstool für mich und eingeladene Freunde. Browserbasie
 - **Leitwolf und Leitwölfin**: Wer das Rudel leitet, trägt ein Abzeichen, schaltet neue Leute frei und ruft Rudel-Challenges aus, bei denen alle automatisch dabei sind. Die Rolle lässt sich unter Konto teilen oder weitergeben.
 - **Wolf der Woche**: Jeden Montag geht der Titel an die Person mit den meisten Punkten der Vorwoche. Neben Kilometern zählen Lauftage, verabredete Läufe und die Steigerung zur eigenen Vorwoche ([Wertung](docs/DATENMODELL.md#wolf-der-woche)).
 - **Rennkalender**: Jeder kann Rennen mit einer oder mehreren Distanzen eintragen, alle anderen tragen sich mit ihrer Distanz dazu ein. Einzelne oder alle eigenen Rennen lassen sich als Kalenderdatei (ICS) in den eigenen Kalender übernehmen, und aus einem Rennen entsteht auf Wunsch direkt ein Trainingsplan. Nach dem Rennen stehen die Zeiten aus den eingetragenen Läufen dabei.
+- **Anleitung**: Neue Mitglieder bekommen nach dem Freischalten einen Rundgang durch alle Funktionen. Dieselben Kapitel stehen unter „Anleitung“, erreichbar über das Fragezeichen auf jeder Seite, das Konto und die Fußzeile.
 
 Noch nicht enthalten: Herzfrequenzzonen, Trainingsbelastung und Rennzeit-Prognosen aus dem Laufplaner.
 
@@ -55,6 +56,7 @@ Unter **Settings → Pages → Build and deployment → Source** „GitHub Actio
 | `sw.js`, `src/share.js`, `manifest.webmanifest` | App auf dem Handy und Teilen aus anderen Apps |
 | `src/garmin.js` | Garmin Personal API: Schlüssel lokal, Token, Aktivitäten abrufen |
 | `src/recap.js` | Zeichnet das Bild für den Wochenrückblick |
+| `src/guide.js` | Texte der Anleitung. Neue oder geänderte Funktionen auch hier eintragen |
 | `src/store.js` | Datenhaltung: Probemodus (localStorage) oder Firebase, gleiche Schnittstelle |
 | `src/app.js` | Oberfläche: Übersicht (Woche, Verabredungen, Feed, Rudel), Challenges, Trainingsplan, Rennkalender, Statistik, Konto |
 | `style.css`, `assets/` | Gestaltung: Farben als Variablen, Wolfslogo, Titelbild, Schriften Inter und Barlow Condensed (SIL Open Font License) |
