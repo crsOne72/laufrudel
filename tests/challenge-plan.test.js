@@ -110,4 +110,13 @@ test('Lauf-Challenge: genug Läufe ab der Mindestdistanz', () => {
 test('Challenge-Lauf ist erst über die ganze Distanz erledigt', () => {
   const p = make(hmSeries('a')), at = km => planWeeks(p, [run('2027-01-31', km)], '2027-01-31').flatMap(w => w.sessions).find(s => s.type === 'ziel').status;
   assert.deepEqual([at(16), at(21.05)], ['today', 'done']);
+  // Zwei kürzere Läufe am selben Tag ergeben keinen Halbmarathon
+  const twice = planWeeks(p, [run('2027-01-31', 11), run('2027-01-31', 11)], '2027-02-01').flatMap(w => w.sessions).find(s => s.type === 'ziel');
+  assert.equal(twice.status, 'missed');
+});
+
+test('Zwei Monate in derselben Woche behalten beide ihren Lauf', () => {
+  const c = cleanChallenge({ title: 'x', kind: 'months', target: 2, minKm: 42.195, from: '2029-01-01', to: '2029-02-01', participants: ['a'] });
+  const p = createChallengePlan({ ...planForChallenge(c, '2029-01-01'), level: 'start', days: [0, 1, 2], longest: 1 }, c);
+  assert.deepEqual(goalsOf(p).map(d => d.slice(0, 7)), ['2029-01', '2029-02']);
 });

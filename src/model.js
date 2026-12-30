@@ -682,7 +682,8 @@ export function createChallengePlan(input, challenge, runs = []) {
       const type = planned !== 'lang' && (rest || goal || planned === 'intervall' && nr < 3) ? 'locker' : planned;
       plan.sessions.push({ date, type, km: half(type === 'lang' ? long : easy * SESSIONS[type].share) });
     });
-    if (goal) plan.sessions.push({ date: goal, type: 'ziel', km: goalKm });
+    // Am Rand der Challenge können zwei Monate ihren Lauf in derselben Woche haben
+    for (const date of goals) if (weekOf(date) === nr) plan.sessions.push({ date, type: 'ziel', km: goalKm });
   }
   // Geht die Challenge über den Plan hinaus, trägt er nur seinen Anteil
   const now = progress({ ...challenge, participants: ['ich'] }, runs.map(r => ({ ...r, owner: 'ich' })))[0].value;
@@ -752,14 +753,16 @@ export function planSummary(plan) {
 // Ordnet eigene Läufe den Einheiten einer Woche zu: erst der gleiche Tag (mindestens 60 % der Distanz),
 // dann höchstens zwei Tage daneben (mindestens 75 %). Ein Challenge-Lauf zählt nur ganz, der Zieltag zusätzlich nur am Tag selbst.
 function matchSessions(sessions, runs) {
-  const days = new Map(), done = new Map();
-  for (const r of runs) days.set(r.date, (days.get(r.date) || 0) + r.km);
-  const take = (s, date) => { done.set(s, round2(days.get(date))); days.delete(date); };
-  for (const s of sessions) if (days.get(s.date) >= s.km * (s.type === 'rennen' || s.type === 'ziel' ? 0.995 : 0.6)) take(s, s.date);
+  const days = new Map(), single = new Map(), done = new Map();
+  for (const r of runs) { days.set(r.date, (days.get(r.date) || 0) + r.km); single.set(r.date, Math.max(single.get(r.date) || 0, r.km)); }
+  // Ein Challenge-Lauf braucht einen einzelnen Lauf über die Distanz, sonst zählt die Summe des Tages
+  const ran = (s, date) => days.has(date) ? (s.type === 'ziel' ? single : days).get(date) : 0;
+  const take = (s, date) => { done.set(s, round2(ran(s, date))); days.delete(date); };
+  for (const s of sessions) if (ran(s, s.date) >= s.km * (s.type === 'rennen' || s.type === 'ziel' ? 0.995 : 0.6)) take(s, s.date);
   // Ähnlichste Paare zuerst, damit ein langer Lauf nicht für die kurze Einheit am Vortag zählt
-  const pairs = sessions.filter(s => !done.has(s) && s.type !== 'rennen').flatMap(s => [...days]
-    .filter(([date, sum]) => Math.abs(daysBetween(date, s.date)) <= 2 && sum >= s.km * (s.type === 'ziel' ? 0.995 : 0.75))
-    .map(([date, sum]) => ({ s, date, gap: Math.abs(sum - s.km) }))).sort((x, y) => x.gap - y.gap);
+  const pairs = sessions.filter(s => !done.has(s) && s.type !== 'rennen').flatMap(s => [...days.keys()].map(date => ({ s, date, sum: ran(s, date) })))
+    .filter(({ s, date, sum }) => Math.abs(daysBetween(date, s.date)) <= 2 && sum >= s.km * (s.type === 'ziel' ? 0.995 : 0.75))
+    .sort((x, y) => Math.abs(x.sum - x.s.km) - Math.abs(y.sum - y.s.km));
   for (const { s, date } of pairs) if (!done.has(s) && days.has(date)) take(s, date);
   return done;
 }
