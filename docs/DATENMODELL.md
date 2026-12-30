@@ -79,9 +79,15 @@ Ob eine Einheit erledigt ist, berechnet der Browser aus den eigenen Läufen: zue
 
 ## Challenge und Trainingsplan
 
-Die Verknüpfung wird nicht gespeichert. Der Browser zählt zum heutigen Stand alle noch offenen Einheiten, die in den Zeitraum der Challenge fallen und lang genug sind, und zeigt daraus den voraussichtlichen Stand am Ende. Verpasste Einheiten zählen nicht. Weil Pläne privat sind, sieht diese Vorschau nur die Person selbst. Ein Plan aus einer Challenge heraus ist ein gewöhnlicher Plan mit deren Name und letztem Tag als Vorgabe. Dauert sie länger als 26 Wochen, wählt man den Zieltag selbst.
+Die Verknüpfung wird nicht gespeichert. Der Browser zählt zum heutigen Stand alle noch offenen Einheiten, die in den Zeitraum der Challenge fallen und lang genug sind, und zeigt daraus den voraussichtlichen Stand am Ende. Verpasste Einheiten zählen nicht. Weil Pläne privat sind, sieht diese Vorschau nur die Person selbst.
 
-Monats-Challenges mit Mindestdistanz bekommen einen eigenen Plan (bis 62 Wochen, höchstens 400 Einheiten). Er läuft bis zum Ende der Challenge und enthält in jedem noch offenen Monat einen Challenge-Lauf (`type: ziel`), aber keinen Zieltag (`rennen`). Daran erkennt die App ihn, `race` ist hier nur der letzte Tag. Ein Challenge-Lauf gilt erst über die ganze Distanz als erledigt (0,5 % Toleranz). Ist der Aufbau bis zum ersten kurz, liegt er so spät im Monat wie möglich, und die Vorschau warnt.
+Ein Plan aus einer Challenge heraus hat keinen Zieltag (`rennen`). Daran erkennt die App ihn, `race` ist hier nur der letzte Tag und `goal` ein Pflichtfeld ohne Bedeutung. Er geht über höchstens 62 Wochen und 400 Einheiten. Je nach Art der Challenge:
+
+- `months` mit Mindestdistanz: in jedem offenen Monat ein Challenge-Lauf (`type: ziel`), im Vier-Wochen-Takt und immer am gewählten Wochentag. Der erste kommt nach vier Wochen Training, spätestens am letzten passenden Tag des Monats. Zwei Läufe im selben Monat vermeidet der Plan, indem er eine Woche wartet.
+- `distance`: Die Einheiten werden verlängert, bis die Summe reicht, höchstens auf das Doppelte.
+- `count`: Es werden so viele Einheiten auf die Mindestdistanz verlängert (`ziel`), wie noch fehlen. Ab 15 km höchstens eine je Woche.
+
+Reicht das nicht, zeigt die Voraussage den fehlenden Rest. Ein Challenge-Lauf gilt erst über die ganze Distanz als erledigt (0,5 % Toleranz).
 
 ## Rennkalender
 
