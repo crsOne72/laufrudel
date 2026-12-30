@@ -421,8 +421,9 @@ export function cleanChallenge(input) {
   return c;
 }
 
-// Bei Rudel-Challenges ist immer das ganze Rudel dabei, auch wer später dazukommt
-export const withPack = (challenges, uids) => challenges.map(c => c.pack ? { ...c, participants: [...uids] } : c);
+// Bei Rudel-Challenges ist immer das ganze Rudel dabei, auch wer später dazukommt. Sonst zählt, wer mitmacht
+// und noch im Rudel ist: Wer entfernt wurde, steht weiter in `participants`
+export const withPack = (challenges, uids) => challenges.map(c => ({ ...c, participants: c.pack ? [...uids] : c.participants.filter(uid => uids.includes(uid)) }));
 
 // Fortschritt je Teilnehmer, sortiert nach Wert
 export function progress(challenge, runs) {

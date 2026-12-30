@@ -1,7 +1,7 @@
 rules_version = '2';
 // Laufrudel – geschlossener Kreis. Zugang hat nur, wessen UID als Dokument
 // in allowedUsers existiert (anlegen = freischalten, löschen = Zugang entziehen).
-// Steht dort `admin: true`, ist diese Person Leitwolf bzw. Leitwölfin: Sie schaltet frei, ruft Rudel-Challenges
+// Steht dort `admin: true`, ist diese Person Leitwolf bzw. Leitwölfin: Sie schaltet frei, entfernt Mitglieder, ruft Rudel-Challenges
 // aus und kann die Rolle weitergeben. Die erste Person mit dieser Rolle wird in der Konsole eingetragen.
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -12,13 +12,15 @@ service cloud.firestore {
     function admin() {
       return signedIn() && get(/databases/$(database)/documents/allowedUsers/$(request.auth.uid)).data.get('admin', false) == true;
     }
+    // Aufräumen nach dem Entfernen: Die Leitung darf löschen, was jemandem ohne Zugang gehört, sonst nichts Fremdes
+    function removed(uid) { return admin() && !exists(/databases/$(database)/documents/allowedUsers/$(uid)); }
     function isoDate(s) { return s is string && s.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); }
     function optNumber(d, k) { return !(k in d) || d[k] is number; }
     function optString(d, k, max) { return !(k in d) || (d[k] is string && d[k].size() <= max); }
 
     // Lesbar für die eigene UID (die App prüft so die Freischaltung), dazu sieht das Rudel, wer es leitet.
-    // Die Leitung schaltet neue Leute frei, kann andere dazuholen und die eigene Rolle abgeben. Anderen die
-    // Rolle oder den Zugang entziehen geht nur in der Konsole, damit niemand die übrigen aussperren kann.
+    // Die Leitung schaltet neue Leute frei, entfernt Mitglieder, kann andere dazuholen und die eigene Rolle abgeben.
+    // Wer selbst leitet, lässt sich nur in der Konsole entfernen, damit niemand die übrigen aussperren kann.
     match /allowedUsers/{uid} {
       allow get: if signedIn() && request.auth.uid == uid;
       allow get, list: if member() && resource.data.admin == true;
@@ -29,6 +31,8 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['enabled', 'name', 'added'])
         && request.resource.data.enabled == true
         && optString(request.resource.data, 'name', 40) && optString(request.resource.data, 'added', 40);
+      // Fehlt das Dokument schon (in der Konsole gelöscht), darf das Entfernen trotzdem durchlaufen
+      allow delete: if admin() && (resource == null || resource.data.get('admin', false) != true);
     }
 
     // Beitrittsanfragen: jedes angemeldete Konto höchstens eine, sichtbar nur für es selbst und Admins.
@@ -51,6 +55,7 @@ service cloud.firestore {
         && (!('form' in request.resource.data) || request.resource.data.form == 'woelfin')
         && request.resource.data.name is string
         && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40;
+      allow delete: if removed(uid);
     }
 
     function validRun(d) {
@@ -69,7 +74,7 @@ service cloud.firestore {
       // Korrigieren nur durch den Besitzer; Anlagezeitpunkt bleibt unverändert.
       allow update: if member() && resource.data.owner == request.auth.uid && validRun(request.resource.data)
         && request.resource.data.created == resource.data.created;
-      allow delete: if member() && resource.data.owner == request.auth.uid;
+      allow delete: if member() && resource.data.owner == request.auth.uid || removed(resource.data.owner);
     }
 
     // Reaktionen auf Läufe: jeder schreibt nur im eigenen Namen. Löschen darf auch, wem der Lauf gehört.
@@ -78,8 +83,9 @@ service cloud.firestore {
         && d.run is string && exists(/databases/$(database)/documents/runs/$(d.run));
     }
     function mayRemoveReaction() {
-      return resource.data.owner == request.auth.uid
-        || get(/databases/$(database)/documents/runs/$(resource.data.run)).data.owner == request.auth.uid;
+      return resource.data.owner == request.auth.uid || removed(resource.data.owner)
+        || get(/databases/$(database)/documents/runs/$(resource.data.run)).data.owner == request.auth.uid
+        || removed(get(/databases/$(database)/documents/runs/$(resource.data.run)).data.owner);
     }
     // Ein Like pro Person und Lauf, deshalb steckt beides in der Dokument-ID
     match /likes/{id} {
@@ -176,7 +182,7 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['going'])
         && request.resource.data.going.toSet().difference(resource.data.going.toSet()).hasOnly([request.auth.uid])
         && resource.data.going.toSet().difference(request.resource.data.going.toSet()).hasOnly([request.auth.uid]);
-      allow delete: if member() && resource.data.owner == request.auth.uid;
+      allow delete: if member() && resource.data.owner == request.auth.uid || removed(resource.data.owner);
     }
 
     // Trainingsplan: einer pro Person, Dokument-ID ist die UID. Nur für einen selbst sichtbar.
@@ -191,7 +197,8 @@ service cloud.firestore {
         && d.created is string && d.updated is string;
     }
     match /plans/{uid} {
-      allow read, delete: if member() && request.auth.uid == uid;
+      allow read: if member() && request.auth.uid == uid;
+      allow delete: if member() && request.auth.uid == uid || removed(uid);
       allow create, update: if member() && request.auth.uid == uid && validPlan(request.resource.data);
     }
   }

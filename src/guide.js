@@ -58,7 +58,8 @@ const CHAPTERS = [
   { id: 'leitung', icon: 'crown', needs: 'lead', title: 'Das Rudel leiten', lead: 'Dieses Kapitel sehen nur Leitwölfe und Leitwölfinnen.',
     points: [['Einladen', 'Teil unter „Konto“ den Einladungslink. Wer sich anmeldet, erscheint in der Übersicht, und du tippst auf „Freischalten“. Nach dem OK der Person steht sie in deiner Rudel-Liste.'],
       ['Rudel-Challenge ausrufen', 'Setz beim Anlegen einer Challenge das Häkchen, dann sind alle dabei.'],
-      ['Rolle teilen', 'Unter „Konto“ gibst du die Leitung weiter oder teilst sie.']],
+      ['Rolle teilen', 'Unter „Konto“ gibst du die Leitung weiter oder teilst sie.'],
+      ['Mitglied entfernen', 'Unter „Konto“ bei „Mitglieder“ auf „Entfernen“ tippen. Andere Leitwölfe lassen sich so nicht entfernen.']],
     go: ['Zum Konto', '#konto'] }
 ];
 

@@ -40,7 +40,9 @@ Dann [localhost:3000](http://localhost:3000) öffnen. Tests (Node 22): `npm test
 4. Eigenes Konto unter Authentication anlegen und in Firestore das Dokument `allowedUsers/<DEINE_UID>` mit den Feldern `enabled = true` und `admin = true` (beide Typ boolean) erstellen. Mit `admin` bist du Leitwolf bzw. Leitwölfin und kannst Freunde direkt in der App freischalten.
 5. Die öffentliche Webkonfiguration (apiKey, authDomain, projectId, appId) als JSON im Repository unter **Settings → Secrets and variables → Actions → Variables** als `FIREBASE_WEB_CONFIG` hinterlegen. Lokal kann man sie alternativ direkt in `firebase-config.js` eintragen.
 
-**Freund einladen:** Unter Konto „Einladung teilen“ und den Link verschicken. Wer sich darüber ein Konto anlegt, kann dir mit „Bescheid geben“ eine fertige Nachricht schicken (WhatsApp, SMS …). Die Anfrage steht in der Übersicht, sobald du die App öffnest oder wieder in den Vordergrund holst: „Freischalten“ antippen und bei Bedarf über „Bescheid geben“ eine Nachricht schicken. Das neue Mitglied sieht die Freischaltung in der App und steht nach dem Tipp auf „OK“ in der Rudel-Liste. Zugang entziehen: das Dokument `allowedUsers/<UID>` in der Konsole löschen.
+**Freund einladen:** Unter Konto „Einladung teilen“ und den Link verschicken. Wer sich darüber ein Konto anlegt, kann dir mit „Bescheid geben“ eine fertige Nachricht schicken (WhatsApp, SMS …). Die Anfrage steht in der Übersicht, sobald du die App öffnest oder wieder in den Vordergrund holst: „Freischalten“ antippen und bei Bedarf über „Bescheid geben“ eine Nachricht schicken. Das neue Mitglied sieht die Freischaltung in der App und steht nach dem Tipp auf „OK“ in der Rudel-Liste.
+
+**Mitglied entfernen:** Unter Konto → Mitglieder „Entfernen“ antippen. Das sehen nur Leitwölfe, und andere Leitwölfe lassen sich damit nicht entfernen. Nicht in der Konsole löschen: Dort bleiben Profil und Läufe stehen.
 
 ## GitHub Pages
 

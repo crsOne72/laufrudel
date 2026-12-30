@@ -51,3 +51,9 @@ test('Rudel-Challenge: alle dabei, andere Challenges unverändert', () => {
   assert.deepEqual(withPack([pack, own], ['a', 'b']).map(c => c.participants), [['a', 'b'], ['a']]);
   assert.deepEqual(pack.participants, ['a']);
 });
+
+test('Wer aus dem Rudel entfernt wurde, zählt bei Challenges nicht mehr mit', () => {
+  const open = { id: 'x', participants: ['a', 'weg', 'b'] }, pack = { id: 'y', pack: true, participants: ['weg'] };
+  assert.deepEqual(withPack([open, pack], ['a', 'b', 'c']).map(c => c.participants), [['a', 'b'], ['a', 'b', 'c']]);
+  assert.deepEqual(open.participants, ['a', 'weg', 'b']);
+});
