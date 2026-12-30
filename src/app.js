@@ -42,6 +42,8 @@ const nameOf = uid => state.profiles[uid]?.name || 'Unbekannt';
 // Zusagen von Leuten, die nicht mehr im Rudel sind, bleiben gespeichert, werden aber nicht gezeigt
 const stillHere = uids => uids.filter(uid => state.profiles[uid] || uid === state.user?.uid);
 const isMine = x => x.owner === state.user?.uid;
+// Wer etwas angelegt hat. Challenges bleiben bestehen, auch wenn die Person nicht mehr im Rudel ist
+const byOwner = x => `von ${isMine(x) ? 'dir' : esc(state.profiles[x.owner]?.name || 'einem früheren Mitglied')}`;
 
 function notice(text, bad = false) {
   const n = $('#notice'); n.textContent = text; n.className = bad ? 'bad' : '';
@@ -728,7 +730,7 @@ function challengeCard(c) {
   const team = c.participants.slice(0, 5), more = c.participants.length - team.length;
   return `<article class="panel challenge k-${c.kind}">
     ${badge(c)}
-    <div class="ctitle">${c.pack ? '<i class="tag now">Rudel-Challenge</i>' : ''}<button data-open-ch="${esc(c.id)}">${esc(c.title)}</button><span class="small">${KINDS[c.kind].label}${c.minKm ? ` ab ${km(+c.minKm.toFixed(1))} km` : ''}</span></div>
+    <div class="ctitle">${c.pack ? '<i class="tag now">Rudel-Challenge</i>' : ''}<button data-open-ch="${esc(c.id)}">${esc(c.title)}</button><span class="small">${KINDS[c.kind].label}${c.minKm ? ` ab ${km(+c.minKm.toFixed(1))} km` : ''}</span><span class="by">${c.pack ? 'Ausgerufen' : 'Angelegt'} ${byOwner(c)}</span></div>
     <div class="between cprogress"><span><strong>${km(p.value)}</strong> / ${km(c.target)} ${unit}</span><b>${p.done && joined ? '✓ Geschafft' : Math.floor(p.share * 100) + ' %'}</b></div>
     ${ahead ? forecastMeter(f) : meter(p.share)}
     ${ahead ? `<p class="small forecast">${icon('calendar')}<span>Mit deinem Plan: <b>${km(f.value)} ${f.value === 1 ? { count: 'Lauf', months: 'Monat' }[c.kind] || unit : unit}</b>${f.done ? ' ✓' : ''}</span></p>` : ''}
@@ -772,7 +774,7 @@ function challengeDetails(c) {
   const rows = progress(c, state.challengeRuns).map(p => `<li><div class="between"><div class="person">${avatar(p.uid)}<b>${esc(nameOf(p.uid))}${you(p.uid)}${p.done ? ' ✓' : ''}</b></div>
     <small>${km(p.value)} / ${km(c.target)} ${unit}</small></div>${meter(p.share)}</li>`).join('');
   openModal(c.title, `<div class="chhead">${badge(c)}<div><b>${km(c.target)} ${unit}${c.minKm ? ` ab ${km(c.minKm)} km` : ''}</b>
-      <span class="small">${longDate(c.from)} – ${longDate(c.to)}<br>${phaseText(c)} · ${c.pack ? 'ausgerufen von' : 'von'} ${esc(nameOf(c.owner))}</span></div></div>
+      <span class="small">${longDate(c.from)} – ${longDate(c.to)}<br>${phaseText(c)} · ${c.pack ? 'ausgerufen' : 'angelegt'} ${byOwner(c)}</span></div></div>
     ${c.pack ? '<p class="small">Rudel-Challenge: Alle sind automatisch dabei.</p>' : ''}
     ${c.description ? `<p>${esc(c.description)}</p>` : ''}
     ${over || c.pack ? '' : `<div class="choices goingrow">${joined ? '<b>Du bist dabei</b><button class="link" id="chLeave">Doch nicht dabei</button>' : '<button class="primary wide" id="chJoin">Bin dabei</button>'}</div>`}
@@ -955,7 +957,7 @@ const goingText = m => { const going = stillHere(m.going); return going.length =
 function meetupCard(m) {
   const going = stillHere(m.going), more = going.length - 4;
   return `<article class="panel race meetup${isGoing(m) ? ' mine' : ''}">${raceDate(m.date)}
-    <div class="ctitle"><button data-meetup="${esc(m.id)}">${meetupTitle(m)}</button><span class="small">${meetupWhen(m)}${m.place ? ` · ${esc(m.place)}` : ''}</span></div>
+    <div class="ctitle"><button data-meetup="${esc(m.id)}">${meetupTitle(m)}</button><span class="small">${meetupWhen(m)}${m.place ? ` · ${esc(m.place)}` : ''}</span><span class="by">Eingeladen ${byOwner(m)}</span></div>
     <div class="between chfoot"><span class="stack">${going.slice(0, 4).map(avatar).join('')}<small>${more > 0 ? `+${more} · ` : ''}${esc(goingText(m))}</small></span>
       ${isGoing(m) ? `<span class="tag now">Du bist dabei</span>` : `<button class="primary" data-join="${esc(m.id)}">Bin dabei</button>`}</div></article>`;
 }
@@ -996,7 +998,7 @@ function meetupDetails(id, fresh = false) {
   const m = state.meetups.find(x => x.id === id);
   if (!m) return;
   const going = isGoing(m), own = isMine(m), text = meetupInvite(m);
-  openModal(meetupTitle(m), `<div id="meetup" class="chhead">${raceDate(m.date)}<div><b>${meetupWhen(m)}</b><span class="small">${m.place ? `Treffpunkt: ${esc(m.place)}` : 'Treffpunkt noch offen'}</span></div></div>
+  openModal(meetupTitle(m), `<div id="meetup" class="chhead">${raceDate(m.date)}<div><b>${meetupWhen(m)}</b><span class="small">${m.place ? `Treffpunkt: ${esc(m.place)}` : 'Treffpunkt noch offen'}<br>Eingeladen ${byOwner(m)}</span></div></div>
     ${m.note ? `<p class="racenote">${esc(m.note)}</p>` : ''}
     ${own ? '' : `<div class="choices goingrow">${going ? '<b>Du bist dabei</b><button class="link" id="meetupLeave">Doch nicht dabei</button>' : '<button class="primary wide" id="meetupJoin">Bin dabei</button>'}</div>`}
     <h3>${esc(goingText(m))}</h3><ul class="runners">${stillHere(m.going).map(uid => `<li class="between"><div class="person">${avatar(uid)}<b>${esc(nameOf(uid))}${you(uid)}</b></div>${uid === m.owner ? '<span class="small">hat eingeladen</span>' : ''}</li>`).join('')}</ul>
