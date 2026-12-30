@@ -193,7 +193,7 @@ service cloud.firestore {
         && isoDate(d.from) && isoDate(d.race) && d.from < d.race
         && d.days is list && d.days.size() >= 3 && d.days.size() <= 6
         && d.longest is number && d.longest > 0 && d.longest <= 100
-        && d.sessions is list && d.sessions.size() <= 200
+        && d.sessions is list && d.sessions.size() <= 400
         && d.created is string && d.updated is string;
     }
     match /plans/{uid} {

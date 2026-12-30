@@ -13,7 +13,7 @@ Alle Collections liegen auf oberster Ebene, damit der Feed mit einer einzigen Ab
 | `challenges` | zufällige UUID | `owner`, `title`, `description`, `kind` (distance/count/months), `target`, `minKm`, `from`, `to`, `participants` (UIDs), `created`, optional `pack: true` (Rudel-Challenge) | Besitzer alles; andere nur sich selbst in `participants` ein- oder austragen; `pack` setzt nur die Leitung, sie darf Rudel-Challenges auch löschen |
 | `races` | zufällige UUID | `owner`, `title` (≤ 80), `date` (JJJJ-MM-TT), optional `time` (hh:mm, deutsche Zeit), `place`, `url` (http/https), `note`, `distances` (1 bis 8 Werte in km), `entries` (UID → km, wer welche Distanz läuft), `created`, `updated` | Besitzer alles außer fremden Einträgen; andere nur den eigenen Schlüssel in `entries` |
 | `meetups` | zufällige UUID | `owner`, `date` (JJJJ-MM-TT), `time` (hh:mm, deutsche Zeit), `km`, `effort` (locker/mittel/flott), optional `place` (≤ 80), `note` (≤ 500), `going` (UIDs der Zusagen, wer einlädt, steht immer darin), `created`, `updated` | Besitzer alles außer `going`; andere nur sich selbst in `going` ein- oder austragen |
-| `plans` | UID | `goal` (k5/k10/hm/m), optional `title`, `level` (start/mid/pro), `from`, `race` (JJJJ-MM-TT), `days` (0 = Montag … 6 = Sonntag), `longest` (km), `sessions` (Liste aus `date`, `type` locker/tempo/intervall/lang/rennen, `km`), `created`, `updated` | nur die eigene UID; auch lesen darf nur sie |
+| `plans` | UID | `goal` (k5/k10/hm/m), optional `title`, `level` (start/mid/pro), `from`, `race` (JJJJ-MM-TT), `days` (0 = Montag … 6 = Sonntag), `longest` (km), `sessions` (Liste aus `date`, `type` locker/tempo/intervall/lang/ziel/rennen, `km`), `created`, `updated` | nur die eigene UID; auch lesen darf nur sie |
 
 ## Challenge-Arten
 
@@ -79,7 +79,15 @@ Ob eine Einheit erledigt ist, berechnet der Browser aus den eigenen Läufen: zue
 
 ## Challenge und Trainingsplan
 
-Die Verknüpfung wird nicht gespeichert. Der Browser zählt zum heutigen Stand alle noch offenen Einheiten, die in den Zeitraum der Challenge fallen und lang genug sind, und zeigt daraus den voraussichtlichen Stand am Ende. Verpasste Einheiten zählen nicht. Weil Pläne privat sind, sieht diese Vorschau nur die Person selbst. Ein Plan aus einer Challenge heraus ist ein gewöhnlicher Plan mit deren Name und letztem Tag als Vorgabe. Dauert sie länger als 26 Wochen, wählt man den Zieltag selbst.
+Die Verknüpfung wird nicht gespeichert. Der Browser zählt zum heutigen Stand alle noch offenen Einheiten, die in den Zeitraum der Challenge fallen und lang genug sind, und zeigt daraus den voraussichtlichen Stand am Ende. Verpasste Einheiten zählen nicht. Weil Pläne privat sind, sieht diese Vorschau nur die Person selbst.
+
+Ein Plan aus einer Challenge heraus hat keinen Zieltag (`rennen`). Daran erkennt die App ihn, `race` ist hier nur der letzte Tag und `goal` ein Pflichtfeld ohne Bedeutung. Er geht über höchstens 62 Wochen und 400 Einheiten. Je nach Art der Challenge:
+
+- `months` mit Mindestdistanz: in jedem offenen Monat ein Challenge-Lauf (`type: ziel`), im Vier-Wochen-Takt und immer am gewählten Wochentag. Der erste kommt nach vier Wochen Training, spätestens am letzten passenden Tag des Monats. Zwei Läufe im selben Monat vermeidet der Plan, indem er eine Woche wartet.
+- `distance`: Die Einheiten werden verlängert, bis die Summe reicht, höchstens auf das Doppelte.
+- `count`: Es werden so viele Einheiten auf die Mindestdistanz verlängert (`ziel`), wie noch fehlen. Ab 15 km höchstens eine je Woche.
+
+Reicht das nicht, zeigt die Voraussage den fehlenden Rest. Ein Challenge-Lauf gilt erst über die ganze Distanz als erledigt (0,5 % Toleranz).
 
 ## Rennkalender
 
