@@ -1142,7 +1142,7 @@ function viewPlan() {
 
 function sessionDialog(index) {
   const s = myWeeks().flatMap(w => w.sessions).find(x => x.index === index), type = SESSIONS[s.type];
-  openModal(type.label, `<p class="sessioninfo"><b>${n1(s.km)} km</b> · ${sessionDay(s.date)}${s.status === 'done' ? ` · ${n1(s.ran)} km gelaufen ✓` : ''}</p><p>${type.text}</p>${s.status === 'missed' ? '' : countsText(s)}
+  openModal(type.label, `<p class="sessioninfo"><b>${n1(s.km)} km</b> · ${sessionDay(s.date)}${s.status === 'done' ? ` · ${n1(s.ran)} km gelaufen ✓` : ''}</p><p>${type.text}</p>${s.status === 'today' || s.status === 'open' ? countsText(s) : ''}
     ${s.type === 'rennen' ? '<p class="muted">Der Zieltag steht fest. Hat er sich geändert, erstell einen neuen Plan.</p>' : `<form id="sessionForm" class="form">
       <label>Tag<input type="date" name="date" value="${s.date}" min="${state.plan.from}" max="${state.plan.race}" required></label>
       <label>Distanz (km)<input name="km" inputmode="decimal" value="${String(s.km).replace('.', ',')}" required></label>
