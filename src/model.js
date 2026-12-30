@@ -678,6 +678,32 @@ export function planWeeks(plan, runs = [], ref = today()) {
   });
 }
 
+// ---------- Challenge und Trainingsplan ----------
+// Beides hängt nur über Datum und Distanz zusammen, gespeichert wird dafür nichts.
+export const countsFor = (challenge, { date, km }) => date >= challenge.from && date <= challenge.to
+  && (challenge.kind === 'distance' || km >= (challenge.minKm || 0) * 0.995);
+
+// Wo stehe ich am Ende der Challenge, wenn ich alle noch offenen Einheiten laufe? `weeks` aus planWeeks.
+// value/share/done: voraussichtlicher Stand · now: Stand heute · sessions: Einheiten, die noch dafür zählen
+// missing: was bis zum Ziel fehlt · perWeek: dasselbe je verbleibender Woche
+export function planForecast(challenge, weeks, runs, uid, ref = today()) {
+  const only = { ...challenge, participants: [uid] };
+  const ahead = weeks.flatMap(w => w.sessions).filter(s => (s.status === 'today' || s.status === 'open') && countsFor(challenge, s));
+  const now = progress(only, runs)[0], then = progress(only, [...runs, ...ahead.map(s => ({ owner: uid, date: s.date, km: s.km }))])[0];
+  const missing = round2(Math.max(0, challenge.target - then.value)), start = challenge.from > ref ? challenge.from : ref;
+  return { now, value: then.value, share: then.share, done: then.done, sessions: ahead.length, missing, perWeek: missing / Math.max(1, (daysBetween(start, challenge.to) + 1) / 7) };
+}
+
+// Vorschlag für einen Plan zur Challenge, null wenn bis zu ihrem Ende keine vier Wochen mehr bleiben.
+// Dauert sie länger, als ein Plan gehen kann, bleibt der Zieltag (`race`) leer.
+export function planForChallenge(challenge, ref = today()) {
+  if (challenge.to < add(monday(ref), (MIN_WEEKS - 1) * 7)) return null;
+  const latest = add(monday(challenge.to), -(MIN_WEEKS - 1) * 7), wanted = challenge.from < latest ? challenge.from : latest;
+  const from = wanted < ref ? ref : wanted;
+  const goal = challenge.minKm ? Object.keys(GOALS).find(k => GOALS[k].km >= challenge.minKm * 0.995) || 'm' : null;
+  return { goal, from, race: weekCount(from, challenge.to) > MAX_WEEKS ? '' : challenge.to };
+}
+
 export const nextSession = (weeks, ref = today()) => weeks.flatMap(w => w.sessions).find(s => s.status !== 'done' && s.date >= ref) || null;
 
 // Einheit verschieben oder kürzen (change = null streicht sie). Der Zieltag steht fest.
