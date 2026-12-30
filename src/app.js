@@ -11,7 +11,7 @@ import {
   challengeSpan, KINDS, today, add, fmtDate, km, clock, paceClock, seconds,
   weeklyVolume, monthlyVolume, paceTrend, bestTimes, bestPaces, peaks, dateOf,
   shortClock, weekRange, runTitle, initials, weekSummary, challengePhase,
-  GOALS, LEVELS, SESSIONS, createPlan, planSummary, planWeeks, nextSession, editSession, suggestStart,
+  GOALS, LEVELS, SESSIONS, createPlan, planSummary, planWeeks, nextSession, editSession, suggestStart, countsFor, MAX_WEEKS, planForecast, planForChallenge,
   RACES, cleanRace, parseDistances, raceLabel, byRaceDay, nextRace, raceCountdown, goalFor, raceResults, raceCalendar, trackPaths, withoutTrack, trialRest,
   typedDuration, typedSeconds, likelyTwin, knownRun, authMessage,
   iso, cleanComment, groupReactions, likedBy, COMMENT_MAX,
@@ -313,7 +313,8 @@ function viewFeed() {
   if (feed.owner !== 'all' && feed.owner !== state.user.uid && !owners.includes(feed.owner)) feed.owner = 'all';
   const runs = state.runs.filter(r => feed.owner === 'all' || r.owner === feed.owner);
   const open = state.challenges.filter(c => challengePhase(c).phase !== 'over').sort(byStart);
-  const joined = open.filter(isIn), shown = (joined.length ? joined : open).slice(0, 2);
+  // Neben den eigenen immer auch eine zum Einsteigen, sonst bleiben neue Challenges unbemerkt
+  const joined = open.filter(isIn), others = open.filter(c => !isIn(c)), shown = [...joined.slice(0, 2), ...others.slice(0, joined.length ? 1 : 2)];
   const option = (value, label) => `<option value="${esc(value)}"${feed.owner === value ? ' selected' : ''}>${esc(label)}</option>`;
   app.innerHTML = `${wrongBuild()}${rulesHint()}${requestBox()}${trialHint()}${guideHint() || installHint()}${weekHero()}${upNext()}${garminReminder()}${trackHint()}
     <section id="meetups"></section>
@@ -683,43 +684,85 @@ function phaseText(c) {
   return phase === 'over' ? 'Beendet' : phase === 'soon' ? `Startet in ${inDays}${days === 1 ? '' : 'n'}` : days ? `Noch ${inDays}` : 'Letzter Tag';
 }
 
+// Steht der eigene Plan noch bevor oder läuft er, sagt er für jede offene Challenge den Stand am Ende voraus
+const activePlan = () => state.plan && state.plan.race >= today() ? state.plan : null;
+const joinedOpen = () => state.challenges.filter(c => isIn(c) && challengePhase(c).phase !== 'over').sort(byStart);
+const forecastOf = c => activePlan() && isIn(c) && challengePhase(c).phase !== 'over' ? planForecast(c, myWeeks(), state.challengeRuns, state.user.uid) : null;
+function forecastText(c, f, plan) {
+  if (f.now.done) return 'Geschafft! Alles Weitere ist Zugabe.';
+  if (!f.sessions) return 'In deinem Plan steht noch keine Einheit, die dafür zählt.';
+  const goal = `${km(f.value)} von ${km(c.target)} ${KINDS[c.kind].unit === 'Monate' ? 'Monaten' : KINDS[c.kind].unit === 'Läufe' ? 'Läufen' : 'km'}`;
+  if (f.done) return `Mit deinem Plan schaffst du das, voraussichtlich ${goal}.`;
+  // Endet der Plan vor der Challenge, sagt der Fehlbetrag noch nichts aus
+  const rest = plan.race < c.to ? `Dein Plan endet schon am ${longDate(plan.race)}.`
+    : c.kind === 'distance' ? `Es fehlen ${n1(f.missing)} km, also rund ${n1(Math.max(0.1, f.perWeek))} km mehr pro Woche.`
+    : f.missing <= 1 ? `Es fehlt noch ein ${c.kind === 'count' ? 'Lauf' : 'Monat'}.` : `Es fehlen noch ${km(f.missing)} ${KINDS[c.kind].unit}.`;
+  return `Mit deinem Plan kommst du auf ${goal}. ${rest}`;
+}
+// Balken mit heutigem Stand und blass dahinter dem Stand laut Plan
+const forecastMeter = f => `<span class="meter ahead"><i style="width:${(f.share * 100).toFixed(1)}%"></i><i style="width:${(f.now.share * 100).toFixed(1)}%"></i></span>`;
+
 function challengeCard(c) {
   const unit = KINDS[c.kind].unit, me = state.user.uid, joined = isIn(c);
   // Eigener Stand auch ohne Teilnahme, damit man sieht, wie weit man schon wäre
   const p = progress({ ...c, participants: [me] }, state.challengeRuns)[0];
+  const f = forecastOf(c), ahead = f && f.sessions && !p.done, over = challengePhase(c).phase === 'over';
   const team = c.participants.slice(0, 5), more = c.participants.length - team.length;
   return `<article class="panel challenge k-${c.kind}">
     ${badge(c)}
     <div class="ctitle">${c.pack ? '<i class="tag now">Rudel-Challenge</i>' : ''}<button data-open-ch="${esc(c.id)}">${esc(c.title)}</button><span class="small">${KINDS[c.kind].label}${c.minKm ? ` ab ${km(+c.minKm.toFixed(1))} km` : ''}</span></div>
     <div class="between cprogress"><span><strong>${km(p.value)}</strong> / ${km(c.target)} ${unit}</span><b>${p.done && joined ? '✓ Geschafft' : Math.floor(p.share * 100) + ' %'}</b></div>
-    ${meter(p.share)}
+    ${ahead ? forecastMeter(f) : meter(p.share)}
+    ${ahead ? `<p class="small forecast">${icon('calendar')}<span>Mit deinem Plan: <b>${km(f.value)} ${f.value === 1 ? { count: 'Lauf', months: 'Monat' }[c.kind] || unit : unit}</b>${f.done ? ' ✓' : ''}</span></p>` : ''}
     <div class="between chfoot"><span class="stack" role="img" aria-label="${c.participants.length} dabei">${team.map(avatar).join('')}${more > 0 ? `<small>+${more}</small>` : ''}</span>
       <span class="small">${phaseText(c)}</span>
-      ${joined || challengePhase(c).phase === 'over' ? '' : `<button class="primary" data-join-ch="${esc(c.id)}">Mitmachen</button>`}</div></article>`;
+      ${over ? '' : !joined ? `<button class="primary" data-join-ch="${esc(c.id)}">Bin dabei</button>` : c.pack ? '' : '<span class="tag now">Du bist dabei</span>'}</div></article>`;
 }
 
 function bindChallenges() {
   const byId = id => state.challenges.find(c => c.id === id);
   app.querySelectorAll('[data-open-ch]').forEach(b => b.onclick = () => challengeDetails(byId(b.dataset.openCh)));
-  app.querySelectorAll('[data-join-ch]').forEach(b => b.onclick = () => participate(byId(b.dataset.joinCh), true));
+  app.querySelectorAll('[data-join-ch]').forEach(b => b.onclick = () => participate(byId(b.dataset.joinCh), true, b));
 }
-const participate = (c, on) => guarded(async () => {
-  await state.store.setParticipation(c.id, on); closeModal(); notice(on ? 'Du bist dabei!' : 'Du bist ausgestiegen.'); await reload();
+const participate = (c, on, button) => guarded(async () => {
+  const inDialog = modal.open;
+  button.disabled = true;
+  try { await state.store.setParticipation(c.id, on); } catch (e) {
+    await reload();
+    if (!state.challenges.some(x => x.id === c.id)) { closeModal(); throw Error('Diese Challenge wurde inzwischen gelöscht.'); }
+    throw e;
+  } finally { button.disabled = false; }
+  notice(on ? 'Du bist dabei!' : 'Du bist ausgestiegen.'); await reload();
+  const now = state.challenges.find(x => x.id === c.id);
+  if (inDialog && button.isConnected && modal.open && now) challengeDetails(now);
 });
 
+// Im Dialog einer Challenge: was der eigene Trainingsplan dazu beiträgt, oder ein passender neuer Plan
+function challengeTraining(c) {
+  if (state.planBlocked || !isIn(c) || challengePhase(c).phase === 'over') return '';
+  const f = forecastOf(c), fits = !f && planForChallenge(c);
+  if (!f && !fits) return '';
+  return `<h3>Dein Training dafür</h3><div class="k-${c.kind} chplan">${f ? `${forecastMeter(f)}<p>${forecastText(c, f, state.plan)}</p><button class="secondary" id="chToPlan">${icon('calendar')}Zum Plan</button>`
+    : `<p>Du hast noch keinen laufenden Trainingsplan. Mit einem Plan siehst du hier, ob du das Ziel erreichst.</p><button class="secondary" id="chPlan">${icon('calendar')}Trainingsplan dafür</button>`}
+    <small>Das siehst nur du.</small></div>`;
+}
+
 function challengeDetails(c) {
-  const unit = KINDS[c.kind].unit, joined = isIn(c);
+  const unit = KINDS[c.kind].unit, joined = isIn(c), over = challengePhase(c).phase === 'over';
   const rows = progress(c, state.challengeRuns).map(p => `<li><div class="between"><div class="person">${avatar(p.uid)}<b>${esc(nameOf(p.uid))}${you(p.uid)}${p.done ? ' ✓' : ''}</b></div>
     <small>${km(p.value)} / ${km(c.target)} ${unit}</small></div>${meter(p.share)}</li>`).join('');
   openModal(c.title, `<div class="chhead">${badge(c)}<div><b>${km(c.target)} ${unit}${c.minKm ? ` ab ${km(c.minKm)} km` : ''}</b>
       <span class="small">${longDate(c.from)} – ${longDate(c.to)}<br>${phaseText(c)} · ${c.pack ? 'ausgerufen von' : 'von'} ${esc(nameOf(c.owner))}</span></div></div>
     ${c.pack ? '<p class="small">Rudel-Challenge: Alle sind automatisch dabei.</p>' : ''}
     ${c.description ? `<p>${esc(c.description)}</p>` : ''}
+    ${over || c.pack ? '' : `<div class="choices goingrow">${joined ? '<b>Du bist dabei</b><button class="link" id="chLeave">Doch nicht dabei</button>' : '<button class="primary wide" id="chJoin">Bin dabei</button>'}</div>`}
+    ${challengeTraining(c)}
     <h3>Fortschritt im Rudel</h3><ul class="progress k-${c.kind}">${rows || '<li class="muted">Noch niemand dabei.</li>'}</ul>
-    <div class="actions">${joined ? '' : '<button class="primary" id="chJoin">Mitmachen</button>'}
-      ${isMine(c) || (c.pack && state.admin) ? '<button class="danger" id="chDelete">Challenge löschen</button>' : joined && !c.pack ? '<button class="secondary" id="chLeave">Aussteigen</button>' : ''}</div>`);
-  if ($('#chJoin')) $('#chJoin').onclick = () => participate(c, true);
-  if ($('#chLeave')) $('#chLeave').onclick = () => participate(c, false);
+    ${isMine(c) || (c.pack && state.admin) ? '<div class="actions"><button class="danger" id="chDelete">Challenge löschen</button></div>' : ''}`);
+  if ($('#chJoin')) $('#chJoin').onclick = e => participate(c, true, e.currentTarget);
+  if ($('#chLeave')) $('#chLeave').onclick = e => participate(c, false, e.currentTarget);
+  if ($('#chToPlan')) $('#chToPlan').onclick = () => { closeModal(); location.hash = 'plan'; };
+  if ($('#chPlan')) $('#chPlan').onclick = () => planDialog({ ...planForChallenge(c), title: c.title, challenge: c });
   if ($('#chDelete')) $('#chDelete').onclick = () => guarded(async () => {
     if (!confirm('Diese Challenge für alle löschen?')) return;
     await state.store.deleteChallenge(c.id); closeModal(); notice('Challenge gelöscht.'); await reload();
@@ -1026,6 +1069,17 @@ function nextTraining() {
     <span><small>${sessionDay(s.date)} im Plan</small><b>${SESSIONS[s.type].label}, ${n1(s.km)} km</b></span><span class="more">Zum Plan</span></a>` : '';
 }
 
+// Im Plan: die eigenen Challenges und wie weit der Plan dafür reicht
+function planChallenges() {
+  const list = joinedOpen().filter(c => c.from <= state.plan.race && c.to >= state.plan.from);
+  if (!activePlan()) return '';
+  if (!list.length) return state.challenges.some(c => challengePhase(c).phase !== 'over' && !isIn(c))
+    ? `<a class="panel nexttraining" href="#challenges"><span class="daymark chmark">${icon('trophy')}</span><span><small>Trainiere fürs Rudel mit</small><b>Bei einer Challenge einsteigen</b></span><span class="more">Ansehen</span></a>` : '';
+  return `<h2 class="space">Deine Challenges</h2><ul class="panel planch">${list.map(c => { const f = forecastOf(c);
+    return `<li class="k-${c.kind}"><div class="between"><button class="link" data-open-ch="${esc(c.id)}">${esc(c.title)}</button><small>${km(f.now.value)} / ${km(c.target)} ${KINDS[c.kind].unit}</small></div>${forecastMeter(f)}<p class="small">${forecastText(c, f, state.plan)}</p></li>`; }).join('')}</ul>`;
+}
+const countsText = s => { const list = joinedOpen().filter(c => countsFor(c, s)); return list.length ? `<p class="small counts">${icon('trophy')}<span>Zählt für: ${list.map(c => esc(c.title)).join(', ')}</span></p>` : ''; };
+
 function sessionRow(s) {
   const note = { done: `Gelaufen: ${n1(s.ran ?? 0)} km`, today: 'Heute', open: '', missed: 'Nicht gelaufen' }[s.status];
   return `<li><button class="session t-${s.type} s-${s.status}" data-session="${s.index}">
@@ -1072,7 +1126,8 @@ function viewPlan() {
       ${tile('Erledigt', `${done} von ${due.length}`, 'Einheiten bisher')}
       ${tile('Längster Lauf', `${n1(info.long)} km`, 'laut Plan')}
     </section>
-    ${next && !over ? `<section class="card today t-${next.type}"><small>${sessionDay(next.date)}</small><h2>${SESSIONS[next.type].label}, ${n1(next.km)} km</h2><p>${SESSIONS[next.type].text}</p></section>` : ''}
+    ${next && !over ? `<section class="card today t-${next.type}"><small>${sessionDay(next.date)}</small><h2>${SESSIONS[next.type].label}, ${n1(next.km)} km</h2><p>${SESSIONS[next.type].text}</p>${countsText(next)}</section>` : ''}
+    ${planChallenges()}
     ${current ? `<h2 class="space">Diese Woche</h2><p class="muted phasehint">${current.recovery ? 'Ruhige Woche zum Erholen, danach geht es weiter.' : PHASES[current.phase]}</p>${weekCard(current, true)}` : ''}
     ${rest.length ? `<h2 class="space">${current ? 'So geht es weiter' : 'Alle Wochen'}</h2><div class="weeks">${rest.map((w, i) => weekCard(w, !current && !i)).join('')}</div>` : ''}
     ${past.length ? `<h2 class="space">Bisher</h2><div class="weeks">${past.reverse().map(w => weekCard(w, false)).join('')}</div>` : ''}`;
@@ -1082,11 +1137,12 @@ function viewPlan() {
     await state.store.deletePlan(); notice('Plan gelöscht.'); await reload();
   });
   app.querySelectorAll('[data-session]').forEach(b => b.onclick = () => sessionDialog(+b.dataset.session));
+  bindChallenges();
 }
 
 function sessionDialog(index) {
   const s = myWeeks().flatMap(w => w.sessions).find(x => x.index === index), type = SESSIONS[s.type];
-  openModal(type.label, `<p class="sessioninfo"><b>${n1(s.km)} km</b> · ${sessionDay(s.date)}${s.status === 'done' ? ` · ${n1(s.ran)} km gelaufen ✓` : ''}</p><p>${type.text}</p>
+  openModal(type.label, `<p class="sessioninfo"><b>${n1(s.km)} km</b> · ${sessionDay(s.date)}${s.status === 'done' ? ` · ${n1(s.ran)} km gelaufen ✓` : ''}</p><p>${type.text}</p>${s.status === 'missed' ? '' : countsText(s)}
     ${s.type === 'rennen' ? '<p class="muted">Der Zieltag steht fest. Hat er sich geändert, erstell einen neuen Plan.</p>' : `<form id="sessionForm" class="form">
       <label>Tag<input type="date" name="date" value="${s.date}" min="${state.plan.from}" max="${state.plan.race}" required></label>
       <label>Distanz (km)<input name="km" inputmode="decimal" value="${String(s.km).replace('.', ',')}" required></label>
@@ -1100,33 +1156,36 @@ function sessionDialog(index) {
   };
 }
 
-// preset: Ziel, Zieltag und Name aus einem Rennen im Kalender
+// preset: Ziel, Zieltag und Name aus einem Rennen im Kalender oder einer Challenge, dort auch der Planbeginn
 function planDialog(preset) {
   // Vorschlag aus den eigenen Läufen der letzten Wochen, sonst der Wert der Stufe
   const recent = Math.max(0, ...state.weekRuns.filter(isMine).map(r => r.km));
   const old = state.plan, level = old?.level || 'mid', days = old?.days || LEVELS[level].days;
   openModal(old ? 'Neuer Plan' : 'Plan erstellen', `<form id="planForm" class="form">
     ${old ? '<p class="warn">Der neue Plan ersetzt deinen bisherigen. Deine Läufe bleiben erhalten.</p>' : ''}
-    <label>Ziel<select name="goal">${Object.entries(GOALS).map(([k, g]) => `<option value="${k}"${k === (preset?.goal || old?.goal || 'hm') ? ' selected' : ''}>${g.label}</option>`).join('')}</select></label>
+    ${preset?.challenge ? `<p class="small">${preset.race ? 'Der Zieltag ist der letzte Tag der Challenge, du kannst ihn ändern.' : `Die Challenge dauert länger als ein Plan (höchstens ${MAX_WEEKS} Wochen). Wähl deshalb selbst einen Zieltag, zum Beispiel deinen nächsten langen Lauf.`}</p>` : ''}
+    <label>Ziel<select name="goal">${Object.entries(GOALS).map(([k, g]) => `<option value="${k}"${k === (preset?.goal || old?.goal || (preset?.challenge ? 'k10' : 'hm')) ? ' selected' : ''}>${g.label}</option>`).join('')}</select></label>
     <label>Zieltag (Rennen oder eigener Termin)<input type="date" name="race" min="${add(monday(today()), 21)}" value="${preset?.race || ''}" required></label>
     <label>Name (optional)<input name="title" maxlength="80" value="${esc(preset?.title || '')}" placeholder="z. B. Frühjahrslauf"></label>
     <label>Dein Niveau<select name="level">${Object.entries(LEVELS).map(([k, l]) => `<option value="${k}"${k === level ? ' selected' : ''}>${l.label}: ${l.hint}</option>`).join('')}</select></label>
     <fieldset><legend>Lauftage (3 bis 6)</legend><div class="days">${DAYS.map((d, i) => `<label><input type="checkbox" name="days" value="${i}"${days.includes(i) ? ' checked' : ''}><span>${d}</span></label>`).join('')}</div>
       <small>Der lange Lauf liegt am letzten Lauftag der Woche.</small></fieldset>
     <label>Längster Lauf in letzter Zeit (km)<input name="longest" inputmode="decimal" value="${n1(recent || LEVELS[level].long).replace('.', '')}" required></label>
-    <label>Planbeginn<input type="date" name="from" min="${today()}" value="${preset ? suggestStart(preset.goal, preset.race) : today()}" required></label>
+    <label>Planbeginn<input type="date" name="from" min="${today()}" value="${preset?.from || (preset ? suggestStart(preset.goal, preset.race) : today())}" required></label>
     <div class="planpreview" id="planPreview" role="status"></div>
     <button class="primary">Plan ${old ? 'ersetzen' : 'erstellen'}</button></form>`);
-  const form = $('#planForm'), touched = new Set();
+  const form = $('#planForm'), touched = new Set(preset?.from && preset.race ? ['from'] : []);
   const read = () => { const f = new FormData(form); return { ...Object.fromEntries(f), days: f.getAll('days'), longest: String(f.get('longest')).trim().replace(',', '.') }; };
   const preview = () => {
     const box = $('#planPreview'), v = read();
     box.className = 'planpreview';
     if (!v.race) { box.textContent = 'Wähl den Zieltag, dann siehst du hier, was auf dich zukommt.'; return; }
     try {
-      const s = planSummary(createPlan(v));
+      const plan = createPlan(v), s = planSummary(plan), weeks = planWeeks(plan, state.challengeRuns.filter(isMine));
+      const list = joinedOpen().filter(c => c.from <= plan.race && c.to >= plan.from), first = preset?.challenge?.id;
+      const chances = list.sort((a, b) => (b.id === first) - (a.id === first)).slice(0, 3).map(c => `<span class="chance">${icon('trophy')}<span><b>${esc(c.title)}:</b> ${forecastText(c, planForecast(c, weeks, state.challengeRuns, state.user.uid), plan)}</span></span>`).join('');
       box.innerHTML = `<b>${s.weeks} Wochen, ${s.perWeek} Läufe pro Woche</b><span>Stärkste Woche ${n1(s.peak)} km, längster Lauf ${n1(s.long)} km.</span>
-        ${s.short ? `<span class="tight">Das ist knapp: Üblich sind lange Läufe bis etwa ${n1(s.usual)} km. Mehr Zeit bis zum Zieltag wäre besser.</span>` : ''}`;
+        ${s.short ? `<span class="tight">Das ist knapp: Üblich sind lange Läufe bis etwa ${n1(s.usual)} km. Mehr Zeit bis zum Zieltag wäre besser.</span>` : ''}${chances}`;
     } catch (e) { box.classList.add('bad'); box.textContent = e.message; }
   };
   form.oninput = e => {

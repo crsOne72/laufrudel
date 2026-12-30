@@ -71,6 +71,10 @@ Jede Person hat höchstens einen Plan, ein neuer ersetzt den alten. Die Einheite
 
 Ob eine Einheit erledigt ist, berechnet der Browser aus den eigenen Läufen: zuerst am selben Tag (mindestens 60 % der geplanten Distanz), dann in derselben Woche höchstens zwei Tage daneben (mindestens 75 %). Jeder Lauftag zählt nur für eine Einheit. Der Zieltag zählt nur am Tag selbst und über die ganze Distanz (0,5 % Toleranz).
 
+## Challenge und Trainingsplan
+
+Die Verknüpfung wird nicht gespeichert. Der Browser zählt zum heutigen Stand alle noch offenen Einheiten, die in den Zeitraum der Challenge fallen und lang genug sind, und zeigt daraus den voraussichtlichen Stand am Ende. Verpasste Einheiten zählen nicht. Weil Pläne privat sind, sieht diese Vorschau nur die Person selbst. Ein Plan aus einer Challenge heraus ist ein gewöhnlicher Plan mit deren Name und letztem Tag als Vorgabe. Dauert sie länger als 26 Wochen, wählt man den Zieltag selbst.
+
 ## Rennkalender
 
 Rennen sehen alle im Rudel, eintragen darf sie jeder. Ein Rennen kann mehrere Distanzen haben, und jede Person wählt höchstens eine davon. Eine Distanz, für die schon jemand eingetragen ist, lässt sich nicht streichen. Beim Ändern schreibt die App nur die geänderten Angaben, damit gleichzeitige Zusagen erhalten bleiben.
