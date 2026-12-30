@@ -695,13 +695,13 @@ function challengeCard(c) {
     ${meter(p.share)}
     <div class="between chfoot"><span class="stack" role="img" aria-label="${c.participants.length} dabei">${team.map(avatar).join('')}${more > 0 ? `<small>+${more}</small>` : ''}</span>
       <span class="small">${phaseText(c)}</span>
-      ${joined || challengePhase(c).phase === 'over' ? '' : `<button class="primary" data-join="${esc(c.id)}">Mitmachen</button>`}</div></article>`;
+      ${joined || challengePhase(c).phase === 'over' ? '' : `<button class="primary" data-join-ch="${esc(c.id)}">Mitmachen</button>`}</div></article>`;
 }
 
 function bindChallenges() {
   const byId = id => state.challenges.find(c => c.id === id);
   app.querySelectorAll('[data-open-ch]').forEach(b => b.onclick = () => challengeDetails(byId(b.dataset.openCh)));
-  app.querySelectorAll('[data-join]').forEach(b => b.onclick = () => participate(byId(b.dataset.join), true));
+  app.querySelectorAll('[data-join-ch]').forEach(b => b.onclick = () => participate(byId(b.dataset.joinCh), true));
 }
 const participate = (c, on) => guarded(async () => {
   await state.store.setParticipation(c.id, on); closeModal(); notice(on ? 'Du bist dabei!' : 'Du bist ausgestiegen.'); await reload();
