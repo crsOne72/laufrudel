@@ -133,6 +133,8 @@ const views = { feed: viewFeed, challenges: viewChallenges, plan: viewPlan, renn
 const route = () => (location.hash.slice(1) || 'feed');
 const page = () => route().split('/')[0]; // „anleitung/training“ gehört zur Seite „anleitung“
 
+const lastWolf = () => wolfStanding(add(monday(today()), -7))[0] || null;
+
 function render() {
   const r = route();
   document.querySelectorAll('[data-nav]').forEach(b => {
@@ -140,7 +142,7 @@ function render() {
     b.dataset.nav === r ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
   });
   const member = !!(state.user && state.allowed);
-  state.wolf = member && wolfStanding(add(monday(today()), -7))[0] || null;
+  state.wolf = member && lastWolf() || null;
   document.body.classList.toggle('guest', !member);
   $('.account').innerHTML = member ? avatar(state.user.uid) + icon('down') : '';
   $('#mode').textContent = state.store?.mode === 'cloud' ? 'Rudel-Modus (Firebase)' : 'Probemodus: nur dieser Browser';
@@ -320,6 +322,7 @@ function bindRoster() {
 function profilesChanged(profiles) {
   const uids = Object.keys(profiles), fresh = uids.filter(uid => !state.profiles[uid]);
   Object.assign(state, { profiles, challenges: withPack(state.challenges, uids) });
+  state.wolf = lastWolf(); // zu zweit gibt es den Titel zum ersten Mal
   if ($('.col-roster')) { $('.col-roster').innerHTML = rosterBox(); bindRoster(); }
   if (fresh.length) notice(`${new Intl.ListFormat('de').format(fresh.map(nameOf))} ${fresh.length > 1 ? 'sind' : 'ist'} jetzt im Rudel.`);
 }
