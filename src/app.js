@@ -29,9 +29,10 @@ const app = $('#app'), modal = $('#modal');
 // races: Rennkalender des Rudels · racesBlocked: Regeln noch ohne `races`
 // meetups: Laufverabredungen seit Beginn der letzten Woche (für den Wolf der Woche) · meetupsBlocked: Regeln noch ohne `meetups`
 // admin: ist Leitwolf, darf freischalten · requests: offene Beitrittsanfragen (nur für Leitwölfe)
+// newcomer: Name, wenn das Konto freigeschaltet ist, aber noch nicht mit OK bestätigt hat (dann fehlt das Profil)
 // leads: UIDs aller Leitwölfe · leadsBlocked: Regeln noch ohne diese Rolle · wolf: Wolf der Woche mit Punkten
 // myRuns: alle eigenen Läufe für die Analytik, erst beim Öffnen geladen (null = noch nicht)
-const state = { store: null, user: null, allowed: false, profiles: {}, runs: [], challengeRuns: [], weekRuns: [], challenges: [], myRuns: null, plan: null, planRuns: [], planBlocked: false, races: [], racesBlocked: false, meetups: [], meetupsBlocked: false, admin: false, requests: [], leads: [], leadsBlocked: false, wolf: null };
+const state = { store: null, user: null, allowed: false, newcomer: null, profiles: {}, runs: [], challengeRuns: [], weekRuns: [], challenges: [], myRuns: null, plan: null, planRuns: [], planBlocked: false, races: [], racesBlocked: false, meetups: [], meetupsBlocked: false, admin: false, requests: [], leads: [], leadsBlocked: false, wolf: null };
 // Likes und Kommentare je Lauf, nur für die sichtbaren Karten geladen. `turn` zählt eigene Änderungen und
 // Neuladen, damit eine ältere Antwort nichts Neueres überschreibt. blocked: Regeln noch ohne Reaktionen
 const reactions = { byRun: new Map(), fresh: new Set(), turn: 0, blocked: false };
@@ -132,6 +133,8 @@ const views = { feed: viewFeed, challenges: viewChallenges, plan: viewPlan, renn
 const route = () => (location.hash.slice(1) || 'feed');
 const page = () => route().split('/')[0]; // „anleitung/training“ gehört zur Seite „anleitung“
 
+const lastWolf = () => wolfStanding(add(monday(today()), -7))[0] || null;
+
 function render() {
   const r = route();
   document.querySelectorAll('[data-nav]').forEach(b => {
@@ -139,7 +142,7 @@ function render() {
     b.dataset.nav === r ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
   });
   const member = !!(state.user && state.allowed);
-  state.wolf = member && wolfStanding(add(monday(today()), -7))[0] || null;
+  state.wolf = member && lastWolf() || null;
   document.body.classList.toggle('guest', !member);
   $('.account').innerHTML = member ? avatar(state.user.uid) + icon('down') : '';
   $('#mode').textContent = state.store?.mode === 'cloud' ? 'Rudel-Modus (Firebase)' : 'Probemodus: nur dieser Browser';
@@ -308,6 +311,22 @@ function roster() {
     .map(([uid, sum]) => `<li class="between"><div class="person">${avatar(uid)}${who(uid)}</div><b>${n1(sum)} km</b></li>`).join('')}</ul>`;
 }
 
+const rosterBox = () => `<div class="sectionhead"><h2>${icon('people')}Dein Rudel</h2><small>Diese Woche</small></div>${dateOf(today()).getDay() === 1 ? '' : wolfPanel()}${roster()}
+        <button class="secondary wide recapopen" data-recap>${icon('image')}Wochenrückblick teilen</button>`;
+function bindRoster() {
+  app.querySelectorAll('[data-recap]').forEach(b => b.onclick = () => guarded(recapDialog));
+  app.querySelectorAll('[data-wolf]').forEach(b => b.onclick = () => wolfDialog(state.wolf ? add(monday(today()), -7) : monday(today())));
+}
+
+// Jemand ist dazugekommen oder heißt anders. Nur die Rudel-Liste neu zeichnen, damit Eingaben und Dialoge bleiben
+function profilesChanged(profiles) {
+  const uids = Object.keys(profiles), fresh = uids.filter(uid => !state.profiles[uid]);
+  Object.assign(state, { profiles, challenges: withPack(state.challenges, uids) });
+  state.wolf = lastWolf(); // zu zweit gibt es den Titel zum ersten Mal
+  if ($('.col-roster')) { $('.col-roster').innerHTML = rosterBox(); bindRoster(); }
+  if (fresh.length) notice(`${new Intl.ListFormat('de').format(fresh.map(nameOf))} ${fresh.length > 1 ? 'sind' : 'ist'} jetzt im Rudel.`);
+}
+
 function viewFeed() {
   const owners = [...new Set(state.runs.map(r => r.owner))].filter(uid => uid !== state.user.uid).sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'de'));
   if (feed.owner !== 'all' && feed.owner !== state.user.uid && !owners.includes(feed.owner)) feed.owner = 'all';
@@ -327,8 +346,7 @@ function viewFeed() {
         ${runs.length ? `<ul class="feed">${runs.slice(0, feed.limit).map(runCard).join('')}</ul>`
           : `<p class="panel empty">${state.runs.length ? 'Keine Läufe in dieser Auswahl.' : 'Noch keine Läufe. Trag deinen ersten Lauf ein, von Hand, per Screenshot aus deiner Lauf-App oder als Datei.'}</p>`}
         ${runs.length > feed.limit ? '<button class="secondary wide" id="moreRuns">Weitere Läufe anzeigen</button>' : ''}</section>
-      <section class="col-roster"><div class="sectionhead"><h2>${icon('people')}Dein Rudel</h2><small>Diese Woche</small></div>${dateOf(today()).getDay() === 1 ? '' : wolfPanel()}${roster()}
-        <button class="secondary wide recapopen" data-recap>${icon('image')}Wochenrückblick teilen</button></section>
+      <section class="col-roster">${rosterBox()}</section>
     </div>`;
   if ($('#garminSync')) $('#garminSync').onclick = () => guarded(() => syncGarmin());
   if ($('#trackSync')) $('#trackSync').onclick = () => guarded(() => syncGarmin(missingRange()));
@@ -340,9 +358,7 @@ function viewFeed() {
     const next = app.querySelectorAll('.run')[first]; if (next) { next.tabIndex = -1; next.focus({ preventScroll: true }); }
   };
   app.querySelectorAll('[data-edit-run]').forEach(b => b.onclick = () => { const r = state.runs.find(x => x.id === b.dataset.editRun && isMine(x)); if (r) editDialog(r); });
-  app.querySelectorAll('[data-recap]').forEach(b => b.onclick = () => guarded(recapDialog));
-  app.querySelectorAll('[data-wolf]').forEach(b => b.onclick = () => wolfDialog(state.wolf ? add(monday(today()), -7) : monday(today())));
-  drawMeetups(); bindChallenges(); bindRaces(); bindReactions(runs.slice(0, feed.limit));
+  bindRoster(); drawMeetups(); bindChallenges(); bindRaces(); bindReactions(runs.slice(0, feed.limit));
 }
 
 async function deleteRun(r) {
@@ -1501,6 +1517,7 @@ function viewAccount() {
   const s = state.store;
   if (!s) { app.innerHTML = '<p class="empty">Lädt …</p>'; return; }
   if (s.mode === 'cloud' && !state.user) return viewGate();
+  if (state.newcomer) return viewAdmitted();
   if (s.mode === 'cloud' && !state.allowed) return viewWaiting();
   const name = state.profiles[state.user.uid]?.name || '';
   app.innerHTML = `<section class="card narrow"><h1>Konto</h1>
@@ -1583,15 +1600,32 @@ async function join(name, email, password) {
   try { await joining; } finally { joining = null; }
 }
 
+// Laufende Beobachtungen, jeweils höchstens eine: eigene Freischaltung und Rudel-Liste
+const watching = {};
+function watch(key, start) { watching[key]?.(); watching[key] = start?.(); }
+
+// Freigeschaltet: Mit dem OK entsteht das Profil, und damit steht man in der Rudel-Liste
+function viewAdmitted() {
+  const { user, newcomer: name } = state;
+  app.innerHTML = `${welcome}<section class="card narrow"><h1>Du bist freigeschaltet, ${esc(name)}!</h1>
+    <p>Willkommen im Rudel. Tipp auf OK, dann sehen dich die anderen in der Liste, und es geht los.</p>
+    <button class="primary wide" id="admitted">OK</button></section>`;
+  $('#admitted').onclick = e => guarded(async () => {
+    const button = e.currentTarget; button.disabled = true;
+    try { await state.store.setProfile({ name }); if (state.user === user) await enter(true); } finally { button.disabled = false; }
+  });
+}
+
 // Angemeldet, aber noch nicht freigeschaltet
 async function viewWaiting() {
   const uid = state.user.uid;
   app.innerHTML = `${welcome}<section class="card narrow"><p class="empty">Lädt …</p></section>`;
+  watch('access', () => state.store.watchAccess(uid, () => { if (state.user?.uid === uid && !state.allowed && !state.newcomer) guarded(() => enter()); }));
   let request = null, blocked = false;
   try { request = await state.store.myRequest(); } catch (e) { console.error(e); blocked = e.code === 'permission-denied'; }
-  if (state.user?.uid !== uid || state.allowed) return; // inzwischen ab- oder freigemeldet
+  if (state.user?.uid !== uid || state.allowed || state.newcomer) return; // inzwischen ab- oder freigemeldet
   app.innerHTML = `${welcome}<section class="card narrow">${request
-    ? `<h1>Fast geschafft, ${esc(request.name)}</h1><p>Deine Anfrage ist da. Die Leitung des Rudels sieht sie aber erst beim nächsten Öffnen der App. Am schnellsten geht es, wenn du der Person, die dich eingeladen hat, kurz Bescheid gibst. Danach geht es hier direkt los.</p>`
+    ? `<h1>Fast geschafft, ${esc(request.name)}</h1><p>Deine Anfrage ist da. Die Leitung des Rudels sieht sie aber erst beim nächsten Öffnen der App. Am schnellsten geht es, wenn du der Person, die dich eingeladen hat, kurz Bescheid gibst. Sobald du freigeschaltet bist, steht es hier.</p>`
     : blocked ? `<h1>Noch nicht freigeschaltet</h1><p>Dein Konto ist angelegt, aber noch nicht im Rudel. Schick diese Kennung an die Person, die dich eingeladen hat:</p><p><code>${esc(uid)}</code></p>`
       : `<h1>Noch nicht freigeschaltet</h1><p>Schick eine Anfrage, dann kann dich die Leitung des Rudels hereinlassen.</p>
         <form id="askForm" class="form"><label>Dein Name im Rudel<input name="name" maxlength="40" autocomplete="name" required></label><button class="primary">Anfrage schicken</button></form>`}
@@ -1601,7 +1635,7 @@ async function viewWaiting() {
   if ($('#tell')) $('#tell').onclick = () => guarded(() => shareText(
     `Hallo, ich habe mir ein Konto im Laufrudel angelegt (${request ? `${request.name}, ` : ''}${state.user.email}). Schaltest du mich frei?${request ? '' : ` Meine Kennung: ${uid}`}`,
     location.origin + location.pathname, 'Nachricht kopiert. Füg sie in einen Chat mit der Person ein, die dich eingeladen hat.'));
-  $('#recheck').onclick = () => guarded(async () => { if (!await enter()) notice('Noch nicht freigeschaltet.'); });
+  $('#recheck').onclick = () => guarded(async () => { if (!await enter() && state.user) notice('Noch nicht freigeschaltet.'); });
   if ($('#askForm')) $('#askForm').onsubmit = e => {
     e.preventDefault(); const name = new FormData(e.target).get('name').trim();
     guarded(async () => { if (!name) throw Error('Bitte einen Namen angeben.'); await state.store.requestAccess(name); await viewWaiting(); });
@@ -1616,9 +1650,18 @@ function requestHint() {
 }
 function bindRequests() {
   const find = id => state.requests.find(r => r.id === id);
-  const act = (b, fn, text) => guarded(async () => { b.disabled = true; try { await fn(); notice(text); await reload(); } finally { b.disabled = false; } });
-  app.querySelectorAll('[data-admit]').forEach(b => b.onclick = () => { const r = find(b.dataset.admit); act(b, () => state.store.admit(r), `${r.name} ist jetzt im Rudel.`); });
+  const act = (b, fn, text, then) => guarded(async () => { b.disabled = true; try { await fn(); notice(text); then?.(); await reload(); } finally { b.disabled = false; } });
+  app.querySelectorAll('[data-admit]').forEach(b => b.onclick = () => { const r = find(b.dataset.admit); act(b, () => state.store.admit(r), `${r.name} ist freigeschaltet.`, () => admittedDialog(r.name)); });
   app.querySelectorAll('[data-refuse]').forEach(b => b.onclick = () => { const r = find(b.dataset.refuse); if (confirm(`Anfrage von ${r.name} (${r.email}) ablehnen?`)) act(b, () => state.store.dropRequest(r.id), 'Anfrage abgelehnt.'); });
+}
+
+// Laufrudel verschickt selbst nichts. Ist die App bei der Person zu, erfährt sie es nur über diese Nachricht
+function admittedDialog(name) {
+  openModal(`${name} ist freigeschaltet`, `<p>Ist die App dort offen, erscheint die Freischaltung von selbst. Sonst gib kurz Bescheid. Nach dem Tipp auf OK steht ${esc(name)} in deiner Rudel-Liste.</p>
+    <div class="actions"><button class="primary" id="tellAdmitted">${icon('share')}Bescheid geben</button><button class="secondary" id="admittedDone">Fertig</button></div>`);
+  $('#admittedDone').onclick = closeModal;
+  $('#tellAdmitted').onclick = () => guarded(() => shareText(`Hallo ${name}, du bist freigeschaltet! Öffne Laufrudel und tipp auf OK, dann bist du im Rudel:`,
+    location.origin + location.pathname, 'Nachricht kopiert. Füg sie in einen Chat ein.'));
 }
 
 // Rudel leiten: Rolle teilen, weitergeben oder abgeben
@@ -1673,6 +1716,7 @@ document.addEventListener('visibilitychange', async () => {
   if (document.hidden || checking || joining || store?.mode !== 'cloud' || !user) return;
   checking = true;
   try {
+    if (state.newcomer) return; // wartet auf das OK
     if (!state.allowed) { await enter(); return; }
     await Promise.all([refreshMeetups(), loadRequests()]);
     // Nur die Anfragen auffrischen: Eingaben und offene Dialoge bleiben, und kein Knopf zeigt auf eine erledigte Anfrage
@@ -1881,17 +1925,19 @@ function openInvitation() {
 }
 
 // Prüft die Freigabe des angemeldeten Kontos und lädt die App. false, wenn sie noch fehlt.
-async function enter() {
-  const { user, store } = state, access = await store.access(user.uid);
+// Neu Freigeschaltete sehen zuerst viewAdmitted, nach ihrem OK geht es mit welcomed = true weiter.
+async function enter(welcomed = false) {
+  const { user, store } = state, [access, known] = await Promise.all([store.access(user.uid), store.hasProfile(user.uid)]);
   if (state.user !== user) return false; // inzwischen abgemeldet
-  Object.assign(state, { allowed: access.allowed, admin: access.admin });
+  const newcomer = access.allowed && !known && access.name || null;
+  Object.assign(state, { allowed: access.allowed && !newcomer, admin: access.admin, newcomer });
   if (!access.allowed) return false;
+  watch('access');
+  if (newcomer) { render(); return true; }
   await reload();
-  let welcomed = false;
-  if (!state.profiles[user.uid]) {
-    if (access.name) { await store.setProfile({ name: access.name }); await reload(); welcomed = true; }
-    else { location.hash = 'konto'; notice('Willkommen! Bitte zuerst einen Anzeigenamen festlegen.'); }
-  }
+  if (state.user !== user) return false;
+  if (store.watchProfiles) watch('profiles', () => store.watchProfiles(p => { if (state.user === user) profilesChanged(p); }));
+  if (!state.profiles[user.uid]) { location.hash = 'konto'; notice('Willkommen! Bitte zuerst einen Anzeigenamen festlegen.'); }
   await openShared(); await openMeetupLink();
   // Neu freigeschaltet: Rundgang. Wer über eine Einladung oder „Teilen“ kommt, findet ihn danach in der Übersicht
   if (welcomed && state.user === user) { if (modal.open) notice(`Willkommen im Rudel, ${access.name}!`); else { tourDialog(); if (route() === 'feed') render(); } }
@@ -1905,7 +1951,8 @@ guarded(async () => {
   openInvitation(); render();
   state.store = await createStore(config);
   state.store.onUser(user => guarded(async () => {
-    Object.assign(state, { user, allowed: false, admin: false, requests: [], leads: [], leadsBlocked: false });
+    watch('access'); watch('profiles');
+    Object.assign(state, { user, allowed: false, newcomer: null, admin: false, requests: [], leads: [], leadsBlocked: false });
     Object.assign(reactions, { byRun: new Map(), fresh: new Set(), blocked: false }); reactions.turn++;
     garmin.setUser(user?.uid);
     if (user && joining) await joining.catch(() => {});

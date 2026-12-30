@@ -56,7 +56,7 @@ const CHAPTERS = [
       ['Teilen auf Android', 'Ist Laufrudel installiert, schickst du Screenshots per „Teilen“ direkt an die App. Auf dem iPhone wählst du sie in Laufrudel aus.']],
     go: ['Zum Konto', '#konto'] },
   { id: 'leitung', icon: 'crown', needs: 'lead', title: 'Das Rudel leiten', lead: 'Dieses Kapitel sehen nur Leitwölfe und Leitwölfinnen.',
-    points: [['Einladen', 'Teil unter „Konto“ den Einladungslink. Wer sich anmeldet, erscheint in der Übersicht, und du tippst auf „Freischalten“.'],
+    points: [['Einladen', 'Teil unter „Konto“ den Einladungslink. Wer sich anmeldet, erscheint in der Übersicht, und du tippst auf „Freischalten“. Nach dem OK der Person steht sie in deiner Rudel-Liste.'],
       ['Rudel-Challenge ausrufen', 'Setz beim Anlegen einer Challenge das Häkchen, dann sind alle dabei.'],
       ['Rolle teilen', 'Unter „Konto“ gibst du die Leitung weiter oder teilst sie.']],
     go: ['Zum Konto', '#konto'] }

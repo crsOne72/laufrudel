@@ -33,6 +33,7 @@ function localStore() {
     mode: 'local',
     onUser(cb) { cb({ uid, email: null }); },
     async access() { return { allowed: true, admin: false }; },
+    async hasProfile() { return true; },
     async login() { throw Error('Im Probemodus gibt es keine Anmeldung.'); },
     async logout() {},
     async resetPassword() {},
@@ -108,6 +109,8 @@ async function cloudStore(config) {
         return { allowed: d.exists(), admin: d.data()?.admin === true, name: d.data()?.name };
       } catch { return { allowed: false, admin: false }; }
     },
+    // Meldet, sobald die eigene Freischaltung da ist. Gibt eine Funktion zum Beenden zurück
+    watchAccess: (uid, cb) => fs.onSnapshot(fs.doc(db, 'allowedUsers', uid), d => { if (d.exists()) cb(); }, e => console.warn('Freischaltung beobachten', e)),
     login: (email, password) => au.signInWithEmailAndPassword(auth, email, password),
     logout: () => au.signOut(auth),
     // Mit Rückweg zur App auf der Firebase-Seite; ist die Domain dort nicht freigegeben, geht es ohne
@@ -157,6 +160,11 @@ async function cloudStore(config) {
       (await fs.getDocs(fs.collection(db, 'profiles'))).forEach(d => { out[d.id] = d.data(); });
       return out;
     },
+    async hasProfile(uid) {
+      try { return (await fs.getDoc(fs.doc(db, 'profiles', uid))).exists(); } catch (e) { if (e.code === 'permission-denied') return false; throw e; }
+    },
+    // Meldet neue Mitglieder und geänderte Namen, solange die App offen ist
+    watchProfiles: cb => fs.onSnapshot(fs.collection(db, 'profiles'), s => cb(Object.fromEntries(s.docs.map(d => [d.id, d.data()]))), e => console.warn('Rudel beobachten', e)),
     setProfile: ({ name, form }) => fs.setDoc(fs.doc(db, 'profiles', me()), strip({ name, form, updated: stamp() })),
 
     // Feed: die neuesten 300 Läufe aller freigegebenen Nutzer

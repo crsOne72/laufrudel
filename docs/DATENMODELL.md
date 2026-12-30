@@ -25,7 +25,7 @@ Der Fortschritt wird im Browser aus den Läufen berechnet und nicht gespeichert.
 
 ## Beitritt
 
-Wer den Einladungslink (`#einladung`) öffnet, legt ein Konto an und schickt damit eine Anfrage nach `requests`. Das Konto allein gibt noch keinen Zugang. Der Leitwolf oder die Leitwölfin sieht die Anfrage in der Übersicht und unter Konto. „Freischalten“ legt in einem Schritt das Dokument in `allowedUsers` an und löscht die Anfrage. Beim ersten Öffnen übernimmt die App den Namen aus `allowedUsers` ins Profil.
+Wer den Einladungslink (`#einladung`) öffnet, legt ein Konto an und schickt damit eine Anfrage nach `requests`. Das Konto allein gibt noch keinen Zugang. Der Leitwolf oder die Leitwölfin sieht die Anfrage in der Übersicht und unter Konto. „Freischalten“ legt in einem Schritt das Dokument in `allowedUsers` an und löscht die Anfrage. Die Warteseite beobachtet das eigene Dokument und zeigt die Freischaltung von selbst an. Mit dem Tipp auf „OK“ übernimmt die App den Namen aus `allowedUsers` ins Profil, erst dann steht das neue Mitglied in der Rudel-Liste. Offene Apps der anderen beobachten `profiles` und zeigen es ohne Neuladen.
 
 Die Adresse in der Anfrage ist nicht bestätigt, deshalb sollte man nur Leute freischalten, die sich angekündigt haben.
 
