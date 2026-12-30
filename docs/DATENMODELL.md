@@ -4,9 +4,9 @@ Alle Collections liegen auf oberster Ebene, damit der Feed mit einer einzigen Ab
 
 | Collection | Dokument-ID | Felder | Schreiben |
 |---|---|---|---|
-| `allowedUsers` | UID | `enabled: true`, optional `name` (aus der Anfrage), `added`, `admin: true` (Leitwolf bzw. Leitwölfin) | anlegen: Konsole oder Leitung in der App; `admin` gibt die Leitung weiter oder für sich selbst ab; alles andere nur in der Konsole. Lesen: die eigene UID, dazu sehen Mitglieder die Einträge mit `admin: true` |
+| `allowedUsers` | UID | `enabled: true`, optional `name` (aus der Anfrage), `added`, `admin: true` (Leitwolf bzw. Leitwölfin) | anlegen: Konsole oder Leitung in der App; löschen: ebenso, außer bei Leitwölfen; `admin` gibt die Leitung weiter oder für sich selbst ab; alles andere nur in der Konsole. Lesen: die eigene UID, dazu sehen Mitglieder die Einträge mit `admin: true` |
 | `requests` | UID | `name` (≤ 40), `email` (muss zum Konto passen), `created` | nur die eigene UID; lesen und löschen auch die Leitung |
-| `profiles` | UID | `name` (≤ 40 Zeichen), optional `form: 'woelfin'` (Titel heißen dann „Leitwölfin“ und „Wölfin der Woche“), `updated` | nur die eigene UID |
+| `profiles` | UID | `name` (≤ 40 Zeichen), optional `form: 'woelfin'` (Titel heißen dann „Leitwölfin“ und „Wölfin der Woche“), `updated` | nur die eigene UID; löschen nur die Leitung, wenn der Zugang fehlt |
 | `runs` | zufällige UUID | `owner`, `date` (JJJJ-MM-TT), `km`, optional `start`, `duration` (s), `hr`, `up`, `hash` (SHA-256 der Datei oder `garmin:<Aktivitäts-ID>`), `note`, `source` (manuell/FIT/TCX/GPX/CSV/Garmin), `created`, `edited` (Zeitpunkt der letzten Korrektur), `track` (gekürzte Strecke, ≤ 1500 Zeichen), `title` (eigener Titel, ≤ 80) | nur Besitzer; beim Ändern bleibt `created` gleich |
 | `likes` | `<Lauf-ID>_<UID>` | `run` (Lauf-ID), `owner`, `created` | nur im eigenen Namen; löschen auch, wem der Lauf gehört |
 | `comments` | zufällige UUID | `run` (Lauf-ID), `owner`, `text` (≤ 500), `created` | anlegen nur im eigenen Namen, kein Ändern; löschen auch, wem der Lauf gehört |
@@ -29,9 +29,15 @@ Wer den Einladungslink (`#einladung`) öffnet, legt ein Konto an und schickt dam
 
 Die Adresse in der Anfrage ist nicht bestätigt, deshalb sollte man nur Leute freischalten, die sich angekündigt haben.
 
+## Mitglieder entfernen
+
+Unter Konto → Mitglieder entfernt der Leitwolf oder die Leitwölfin jemanden aus dem Rudel. Die App löscht zuerst `allowedUsers` und eine offene Anfrage, dann kommende Verabredungen der Person, auf Wunsch auch Läufe, Likes, Kommentare und Trainingsplan, zuletzt das Profil. Die Regeln erlauben der Leitung das Löschen fremder Daten nur, wenn die Person keinen Zugang mehr hat. Es klappt deshalb auch, wenn der Zugang schon in der Konsole gelöscht wurde. Angelegte Challenges und Rennen bleiben für die anderen bestehen, Zusagen der Person blendet die App aus.
+
+Das Konto unter Authentication bleibt bestehen und sieht nur noch die Warteseite. Ganz löschen lässt es sich in der Konsole. Wer freigeschaltet ist, aber noch nicht auf „OK“ getippt hat, hat kein Profil und lässt sich nur in der Konsole entfernen.
+
 ## Leitwolf und Leitwölfin
 
-Die erste Person mit dieser Rolle wird in der Konsole eingetragen (`admin: true` als Boolean). Danach lässt sich die Rolle in der App unter Konto teilen, weitergeben oder abgeben. Anderen kann man sie nur in der Konsole entziehen, damit niemand die übrigen aussperrt. Die App lässt die Rolle nur abgeben, wenn noch jemand anderes sie hat.
+Die erste Person mit dieser Rolle wird in der Konsole eingetragen (`admin: true` als Boolean). Danach lässt sich die Rolle in der App unter Konto teilen, weitergeben oder abgeben. Anderen kann man sie nur in der Konsole entziehen, und Leitwölfe lassen sich in der App nicht entfernen, damit niemand die übrigen aussperrt. Die App lässt die Rolle nur abgeben, wenn noch jemand anderes sie hat.
 
 Bei Rudel-Challenges (`pack`) gelten alle mit Profil als dabei. Das berechnet die App beim Laden, `participants` enthält nur, wer sie ausgerufen hat.
 

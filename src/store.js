@@ -153,6 +153,25 @@ async function cloudStore(config) {
       } catch (e) { if (e.code === 'permission-denied') return false; throw e; }
       return true;
     },
+    // Mitglied entfernen. Zuerst der Zugang, denn die Regeln geben den Rest erst danach frei. Das Profil zuletzt:
+    // Bricht es unterwegs ab, steht die Person noch in der Liste, und ein zweiter Versuch räumt fertig auf.
+    // Klappt auch, wenn der Zugang schon in der Konsole gelöscht wurde. everything: auch Läufe, Likes, Kommentare, Plan
+    async removeMember(uid, { from, everything }) {
+      const batch = fs.writeBatch(db);
+      batch.delete(fs.doc(db, 'allowedUsers', uid));
+      batch.delete(fs.doc(db, 'requests', uid));
+      await batch.commit();
+      const owned = async (name, keep = () => true) => (await list(fs.query(fs.collection(db, name), fs.where('owner', '==', uid)))).filter(keep).map(x => x.id);
+      const each = async (ids, fn) => { for (let i = 0; i < ids.length; i += 20) await Promise.all(ids.slice(i, i + 20).map(fn)); };
+      const drop = async (name, keep) => each(await owned(name, keep), id => fs.deleteDoc(fs.doc(db, name, id)));
+      await drop('meetups', m => m.date >= from);
+      if (everything) {
+        await drop('likes'); await drop('comments');
+        await each(await owned('runs'), id => this.deleteRun(id));
+        await fs.deleteDoc(fs.doc(db, 'plans', uid));
+      }
+      await fs.deleteDoc(fs.doc(db, 'profiles', uid));
+    },
     dropRequest: uid => fs.deleteDoc(fs.doc(db, 'requests', uid)),
 
     async profiles() {

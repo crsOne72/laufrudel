@@ -39,6 +39,8 @@ const reactions = { byRun: new Map(), fresh: new Set(), turn: 0, blocked: false 
 const PAGE = 10;
 const feed = { owner: 'all', limit: PAGE };
 const nameOf = uid => state.profiles[uid]?.name || 'Unbekannt';
+// Zusagen von Leuten, die nicht mehr im Rudel sind, bleiben gespeichert, werden aber nicht gezeigt
+const stillHere = uids => uids.filter(uid => state.profiles[uid] || uid === state.user?.uid);
 const isMine = x => x.owner === state.user?.uid;
 
 function notice(text, bad = false) {
@@ -306,7 +308,7 @@ function weekHero() {
 
 function roster() {
   const week = monday(today()), sums = Object.fromEntries(Object.keys(state.profiles).map(uid => [uid, 0]));
-  for (const r of state.weekRuns) if (monday(r.date) === week) sums[r.owner] = (sums[r.owner] || 0) + r.km;
+  for (const r of state.weekRuns) if (monday(r.date) === week && r.owner in sums) sums[r.owner] += r.km; // ohne Läufe von Entfernten
   return `<ul class="panel roster">${Object.entries(sums).sort((a, b) => b[1] - a[1] || nameOf(a[0]).localeCompare(nameOf(b[0]), 'de'))
     .map(([uid, sum]) => `<li class="between"><div class="person">${avatar(uid)}${who(uid)}</div><b>${n1(sum)} km</b></li>`).join('')}</ul>`;
 }
@@ -943,13 +945,13 @@ const meetupLimit = 3;
 let allMeetups = false; // „Alle anzeigen“ angetippt
 const isGoing = m => m.going.includes(state.user.uid);
 const meetupWhen = m => `${sessionDay(m.date)}, ${meetupTime(m)}`;
-const goingText = m => m.going.length === 1 ? (isGoing(m) ? 'Bisher nur du' : `Bisher nur ${nameOf(m.going[0])}`) : `${m.going.length} dabei`;
+const goingText = m => { const going = stillHere(m.going); return going.length === 1 ? (isGoing(m) ? 'Bisher nur du' : `Bisher nur ${nameOf(going[0])}`) : `${going.length} dabei`; };
 
 function meetupCard(m) {
-  const more = m.going.length - 4;
+  const going = stillHere(m.going), more = going.length - 4;
   return `<article class="panel race meetup${isGoing(m) ? ' mine' : ''}">${raceDate(m.date)}
     <div class="ctitle"><button data-meetup="${esc(m.id)}">${meetupTitle(m)}</button><span class="small">${meetupWhen(m)}${m.place ? ` · ${esc(m.place)}` : ''}</span></div>
-    <div class="between chfoot"><span class="stack">${m.going.slice(0, 4).map(avatar).join('')}<small>${more > 0 ? `+${more} · ` : ''}${esc(goingText(m))}</small></span>
+    <div class="between chfoot"><span class="stack">${going.slice(0, 4).map(avatar).join('')}<small>${more > 0 ? `+${more} · ` : ''}${esc(goingText(m))}</small></span>
       ${isGoing(m) ? `<span class="tag now">Du bist dabei</span>` : `<button class="primary" data-join="${esc(m.id)}">Bin dabei</button>`}</div></article>`;
 }
 
@@ -992,7 +994,7 @@ function meetupDetails(id, fresh = false) {
   openModal(meetupTitle(m), `<div id="meetup" class="chhead">${raceDate(m.date)}<div><b>${meetupWhen(m)}</b><span class="small">${m.place ? `Treffpunkt: ${esc(m.place)}` : 'Treffpunkt noch offen'}</span></div></div>
     ${m.note ? `<p class="racenote">${esc(m.note)}</p>` : ''}
     ${own ? '' : `<div class="choices goingrow">${going ? '<b>Du bist dabei</b><button class="link" id="meetupLeave">Doch nicht dabei</button>' : '<button class="primary wide" id="meetupJoin">Bin dabei</button>'}</div>`}
-    <h3>${esc(goingText(m))}</h3><ul class="runners">${m.going.map(uid => `<li class="between"><div class="person">${avatar(uid)}<b>${esc(nameOf(uid))}${you(uid)}</b></div>${uid === m.owner ? '<span class="small">hat eingeladen</span>' : ''}</li>`).join('')}</ul>
+    <h3>${esc(goingText(m))}</h3><ul class="runners">${stillHere(m.going).map(uid => `<li class="between"><div class="person">${avatar(uid)}<b>${esc(nameOf(uid))}${you(uid)}</b></div>${uid === m.owner ? '<span class="small">hat eingeladen</span>' : ''}</li>`).join('')}</ul>
     ${state.store.mode === 'local' ? '<p class="small">Im Probemodus sieht nur dieser Browser die Verabredung. Einladen kannst du im Rudel-Modus.</p>'
       : `<h3>Wer soll noch mit?</h3><div class="actions"><a class="button primary" href="https://wa.me/?text=${encodeURIComponent(`${text}\n${meetupLink(m)}`)}" target="_blank" rel="noopener noreferrer">Per WhatsApp einladen</a>
         <button class="secondary" id="meetupShare">${icon('share')}${navigator.share && touch ? 'Anders teilen' : 'Text kopieren'}</button></div>`}
@@ -1019,7 +1021,7 @@ function meetupDetails(id, fresh = false) {
 }
 
 function meetupDialog(m) {
-  const saturday = nextWeekday(6), sunday = nextWeekday(0), others = m ? m.going.filter(uid => uid !== m.owner).map(nameOf) : [];
+  const saturday = nextWeekday(6), sunday = nextWeekday(0), others = m ? stillHere(m.going).filter(uid => uid !== m.owner).map(nameOf) : [];
   openModal(m ? 'Verabredung ändern' : 'Lauf verabreden', `<form id="meetupForm" class="form">
     ${others.length ? `<p class="warn">${esc(new Intl.ListFormat('de').format(others))} ${others.length === 1 ? 'hat' : 'haben'} schon zugesagt. Sag kurz Bescheid, wenn du etwas änderst, die App verschickt keine Nachricht.</p>` : ''}
     <fieldset><legend>Wann?</legend><div class="when"><button type="button" class="secondary" data-day="${saturday}" aria-label="Samstag">Sa</button><button type="button" class="secondary" data-day="${sunday}" aria-label="Sonntag">So</button>
@@ -1228,7 +1230,7 @@ function planDialog(preset) {
 // ---------- Rennkalender ----------
 const upcoming = r => r.date >= today();
 const myDistance = r => r.entries[state.user.uid];
-const runnersOf = r => Object.keys(r.entries).sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'de'));
+const runnersOf = r => stillHere(Object.keys(r.entries)).sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'de'));
 const raceWhen = (r, opts) => [fmtDate(r.date, opts), r.time && `${r.time} Uhr`, r.place && esc(r.place)].filter(Boolean).join(' · ');
 const raceDate = date => `<span class="racedate"><b>${Number(date.slice(8))}</b><small>${fmtDate(date, { month: 'short' }).replace('.', '')}</small></span>`;
 
@@ -1282,7 +1284,7 @@ function viewRaces() {
 
 // Wer läuft was? Ab dem Renntag stehen die Zeiten aus den eingetragenen Läufen dabei.
 function raceRunners(r, runs) {
-  const rows = raceResults(r, runs);
+  const rows = raceResults(r, runs).filter(x => stillHere([x.uid]).length);
   return [...new Set(rows.map(x => x.km))].map(dist => `<h3>${raceLabel(dist)}</h3><ul class="runners">${rows.filter(x => x.km === dist)
     .map(({ uid, run }) => `<li class="between"><div class="person">${avatar(uid)}<b>${esc(nameOf(uid))}${you(uid)}</b></div>${run ? `<b>${shortClock(run.duration)}</b>` : ''}</li>`).join('')}</ul>`).join('')
     + (rows.some(x => x.run) ? '<p class="small">Zeiten aus den eingetragenen Läufen, nicht die offiziellen.</p>' : '');
@@ -1673,9 +1675,33 @@ function leadSection() {
     <p class="muted">Du schaltest neue Leute frei und rufst unter „Neue Challenge“ Rudel-Challenges aus.${others.length ? ` Mit dir leitet ${esc(new Intl.ListFormat('de').format(others.map(nameOf)))} das Rudel.` : ''}</p>
     ${members.length ? `<form id="leadForm" class="form"><label>Wer soll das Rudel leiten?<select name="uid">${members.map(uid => `<option value="${esc(uid)}">${esc(nameOf(uid))}</option>`).join('')}</select></label>
       <div class="actions"><button class="secondary" value="share">Rolle teilen</button><button class="secondary" value="pass">Rolle weitergeben</button></div></form>` : others.length ? '' : '<p class="small">Sobald jemand im Rudel ist, kannst du die Rolle hier teilen oder weitergeben.</p>'}
-    ${others.length ? '<button class="link" id="leadLeave">Meine Rolle abgeben</button>' : ''}`;
+    ${others.length ? '<button class="link" id="leadLeave">Meine Rolle abgeben</button>' : ''}
+    ${members.length ? `<h2>Mitglieder</h2><ul class="panel roster">${members.map(uid => `<li class="between"><div class="person">${avatar(uid)}<b>${esc(nameOf(uid))}</b></div><button class="link" data-remove="${esc(uid)}" aria-label="${esc(nameOf(uid))} entfernen">Entfernen</button></li>`).join('')}</ul>` : ''}`;
+}
+
+// Nachfrage vor dem Entfernen, mit der Zahl der Läufe: So fällt auf, wenn es die falsche Person ist
+async function removeDialog(uid) {
+  const name = nameOf(uid), { length: runs } = await state.store.runsOf(uid);
+  const coming = state.meetups.filter(m => m.owner === uid && m.date >= today()).length;
+  openModal(`${name} entfernen?`, `<form id="removeForm" class="form">
+    <p>${esc(name)} verliert den Zugang und verschwindet aus der Rudel-Liste.${coming ? ` ${coming === 1 ? 'Eine geplante Verabredung wird' : `${coming} geplante Verabredungen werden`} abgesagt, sag den anderen bitte selbst Bescheid.` : ''}</p>
+    <label class="check"><input type="checkbox" name="everything" value="1" checked><span><b>Auch ${runs === 1 ? 'einen Lauf, ' : runs ? `alle ${runs} Läufe, ` : ''}Likes, Kommentare und Trainingsplan löschen</b><small>Das lässt sich nicht rückgängig machen. Ohne Haken bleiben sie unter „Unbekannt“ stehen.</small></span></label>
+    <div class="actions"><button class="danger">Aus dem Rudel entfernen</button><button type="button" class="secondary" id="removeCancel">Abbrechen</button></div></form>`);
+  $('#removeCancel').onclick = closeModal;
+  $('#removeForm').onsubmit = e => {
+    e.preventDefault();
+    const button = e.target.querySelector('.danger'), everything = new FormData(e.target).has('everything');
+    guarded(async () => {
+      button.disabled = true; button.textContent = 'Wird entfernt …';
+      try { await state.store.removeMember(uid, { from: today(), everything }); } catch (err) {
+        throw err.code === 'permission-denied' ? Error(`Das ging nicht. Entweder sind die neuen Firestore-Regeln noch nicht veröffentlicht, oder ${name} leitet das Rudel inzwischen mit.`) : err;
+      } finally { button.disabled = false; button.textContent = 'Aus dem Rudel entfernen'; }
+      closeModal(); notice(`${name} ist nicht mehr im Rudel.`); await reload();
+    });
+  };
 }
 function bindLead() {
+  app.querySelectorAll('[data-remove]').forEach(b => b.onclick = () => guarded(() => removeDialog(b.dataset.remove)));
   if ($('#leadForm')) $('#leadForm').onsubmit = e => {
     e.preventDefault();
     const uid = new FormData(e.target).get('uid'), name = nameOf(uid), keep = e.submitter?.value !== 'pass', buttons = e.target.querySelectorAll('button');
