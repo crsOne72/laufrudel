@@ -199,7 +199,7 @@ th{font-weight:400}th:first-child{text-align:left;padding-left:0}td:last-child,t
 
 /* ---------- Trainingsplan ---------- */
 .hero.slim .ghost{background:#0e171eb3}.hero.slim .ghost:hover{background:#0e171e}
-.t-locker{--tone:#00877d}.t-tempo{--tone:var(--button)}.t-intervall{--tone:var(--violet)}.t-lang{--tone:#2166a8}.t-rennen{--tone:var(--night)}
+.t-locker{--tone:#00877d}.t-tempo{--tone:var(--button)}.t-intervall{--tone:var(--violet)}.t-lang{--tone:#2166a8}.t-ziel{--tone:var(--orange)}.t-rennen{--tone:var(--night)}
 .daymark{display:grid;place-items:center;flex:none;width:42px;height:42px;border-radius:12px;font-size:.88rem;font-weight:700;color:#fff;background:var(--tone)}
 .nexttraining{display:flex;align-items:center;gap:14px;padding:13px 20px;margin-top:16px;color:inherit;text-decoration:none}.nexttraining:hover{border-color:#ffc4ac}
 .nexttraining small,.nexttraining b{display:block;line-height:1.35}.nexttraining .more{margin-left:auto;color:var(--action);white-space:nowrap}
@@ -297,7 +297,7 @@ fieldset{border:0;margin:0;padding:0;min-width:0}legend{font-size:.89rem;font-we
   .hero.week>div{width:100%}.weekline{flex-direction:column;align-items:flex-start;gap:6px}.eyebrow{font-size:.77rem;letter-spacing:1px;gap:9px}.eyebrow .slash{height:13px;width:4px;box-shadow:6px 0 var(--orange),12px 0 var(--orange);margin-right:11px}
   .date{border:0;padding:0;font-size:.78rem}.distance{font-size:4.3rem;margin:6px 0 25px}.distance span{margin-left:5px}
   .summary{margin-bottom:17px;justify-content:space-between}.summary>div{padding:0;flex:1;text-align:center}.summary>div:first-child{text-align:left;flex:.75}.summary>div:last-child{flex:1.18}.summary b{font-size:1.1rem}
-  .hero.slim{padding:20px;min-height:128px}.hero.slim h1{font-size:2.2rem}.hero.slim .slash{height:19px;width:6px;box-shadow:9px 0 var(--orange),18px 0 var(--orange);margin-right:26px}
+  .hero.slim{padding:20px;min-height:128px}.hero.slim h1{font-size:2.2rem;padding-right:34px}.hero.slim .slash{height:19px;width:6px;box-shadow:9px 0 var(--orange),18px 0 var(--orange);margin-right:26px}
   .hero.slim::before{background:linear-gradient(90deg,#0e171e 0%,#0e171ed9 45%,#0e171e59),url(assets/ruhr.webp) 72% 30%/auto 150% no-repeat}
   .hero.welcome{min-height:250px;padding-bottom:70px}
   .sectionhead{margin-bottom:10px}.sectionhead h2{gap:7px}.sectionhead h2 .ico{width:22px;height:22px}

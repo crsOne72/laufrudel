@@ -539,9 +539,10 @@ export const SESSIONS = {
   tempo: { label: 'Tempolauf', share: 0.9, text: 'Locker einlaufen, dann der Mittelteil anstrengend, aber gleichmäßig durchzuhalten. Zum Schluss auslaufen.' },
   intervall: { label: 'Intervalle', share: 0.7, text: 'Einlaufen, dann schnelle Abschnitte mit Trabpausen, zum Beispiel 6 × 400 m. Danach auslaufen. Die Kilometer gelten für alles zusammen.' },
   lang: { label: 'Langer Lauf', text: 'Die längste Einheit der Woche, ruhig und gleichmäßig. Es geht um die Strecke, nicht ums Tempo.' },
+  ziel: { label: 'Challenge-Lauf', text: 'Mit diesem Lauf ist der Monat geschafft. Ruhig angehen, Gehpausen sind erlaubt. Passt der Tag nicht, verschieb ihn innerhalb des Monats.' },
   rennen: { label: 'Zieltag', text: 'Dafür hast du trainiert. Ruhig angehen und Spaß haben!' }
 };
-export const MIN_WEEKS = 4, MAX_WEEKS = 26, MAX_LONG_STEP = 1.5;
+export const MIN_WEEKS = 4, MAX_WEEKS = 26, MAX_MONTHLY_WEEKS = 62, MAX_LONG_STEP = 1.5;
 const MIN_DAYS = 3, MAX_DAYS = 6;
 const PATTERN = { 3: ['locker', 'tempo'], 4: ['locker', 'intervall', 'tempo'], 5: ['locker', 'locker', 'intervall', 'tempo'], 6: ['locker', 'locker', 'locker', 'intervall', 'tempo'] };
 const HARD = ['tempo', 'intervall', 'lang'];
@@ -581,6 +582,10 @@ function layout(days, level) {
 
 const PLAN_KEYS = ['goal', 'title', 'level', 'from', 'race', 'days', 'longest', 'sessions', 'created', 'updated'];
 
+// Plan zu einer Monats-Challenge: hat keinen Zieltag, sondern jeden Monat einen Challenge-Lauf ('ziel').
+// Der Zieltag lässt sich nicht streichen, deshalb genügt sein Fehlen als Merkmal.
+export const isMonthly = plan => plan.sessions?.length > 0 && !plan.sessions.some(s => s.type === 'rennen');
+
 // Prüft einen Plan, bevor er gespeichert oder erzeugt wird. `days`: 0 = Montag … 6 = Sonntag
 export function cleanPlan(input) {
   const p = {};
@@ -592,7 +597,8 @@ export function cleanPlan(input) {
   if (!isIsoDate(p.from)) throw Error('Bitte einen gültigen Planbeginn angeben.');
   const weeks = p.from < p.race ? weekCount(p.from, p.race) : 0;
   if (weeks < MIN_WEEKS) throw Error(`Bis zum Zieltag müssen es mindestens ${MIN_WEEKS} Kalenderwochen sein.`);
-  if (weeks > MAX_WEEKS) throw Error(`Ein Plan geht über höchstens ${MAX_WEEKS} Wochen. Bitte später beginnen.`);
+  const most = isMonthly(p) ? MAX_MONTHLY_WEEKS : MAX_WEEKS;
+  if (weeks > most) throw Error(`Ein Plan geht über höchstens ${most} Wochen. Bitte später beginnen.`);
   p.days = [...new Set((p.days || []).map(Number))].filter(d => Number.isInteger(d) && d >= 0 && d <= 6).sort((a, b) => a - b);
   if (p.days.length < MIN_DAYS || p.days.length > MAX_DAYS) throw Error(`Bitte ${MIN_DAYS} bis ${MAX_DAYS} Lauftage wählen.`);
   p.longest = +Number(p.longest).toFixed(1);
@@ -638,24 +644,82 @@ export function createPlan(input) {
   return cleanPlan(plan);
 }
 
+// Plan zu einer Challenge der Art „jeden Monat ein Lauf ab x km“: läuft bis zu ihrem Ende und enthält in jedem
+// Monat so einen Lauf. `runs`: eigene Läufe, damit schon geschaffte Monate keinen weiteren bekommen.
+// Reicht der Aufbau für den ersten noch nicht, liegt er so spät im Monat wie möglich, sonst bleibt eine Woche Puffer.
+export function createMonthlyPlan(input, challenge, runs = []) {
+  const ziel = Math.ceil(challenge.minKm * 10) / 10, probe = { date: input.from, type: 'ziel', km: ziel };
+  const plan = cleanPlan({ ...input, sessions: [probe] }), { from, race } = plan, level = LEVELS[plan.level], total = weekCount(from, race);
+  const weekOf = date => weekCount(from, date) - 1, ready = ziel * 0.7;
+  const first = challenge.from > from ? challenge.from : from, end = challenge.to < race ? challenge.to : race;
+  const done = new Set(runs.filter(r => countsFor(challenge, r)).map(r => r.date.slice(0, 7))), byMonth = new Map();
+  for (let d = first; d <= end; d = add(d, 1)) if (!done.has(d.slice(0, 7))) byMonth.set(d.slice(0, 7), [...(byMonth.get(d.slice(0, 7)) || []), d]);
+  const weekday = d => daysBetween(monday(d), d), goals = new Map();
+  for (const dates of byMonth.values()) {
+    // Am Tag des langen Laufs; in einem angebrochenen Monat notfalls an einem anderen Lauftag oder am letzten Tag
+    const long = dates.filter(d => weekday(d) === plan.days.at(-1)), days = long.length ? long : [dates.filter(d => plan.days.includes(weekday(d))).at(-1) || dates.at(-1)];
+    const early = days.at(-2), fits = early && (goals.size || plan.longest + MAX_LONG_STEP * (weekOf(early) - 1) >= ready);
+    const date = fits ? early : days.at(-1);
+    goals.set(weekOf(date), date);
+  }
+  // Lange Läufe wachsen bis zum ersten Challenge-Lauf, danach bleibt der Umfang gleich
+  const start = Math.min(plan.longest, ziel), hold = Math.max(start, ziel * 0.75), before = Math.min(...goals.keys(), total) - 1;
+  const step = Math.min(2.5, (hold - start) / Math.max(1, before)), week = layout(plan.days, plan.level);
+  const shares = week.reduce((s, x) => s + (SESSIONS[x.type].share || 0), 0);
+  plan.sessions = [];
+  for (let nr = 0; nr < total; nr++) {
+    const goal = goals.get(nr), rest = goals.has(nr - 1);
+    let long = Math.min(hold, start + step * nr);
+    const room = (Math.max(level.max, long * 1.8) - long) / shares;
+    let easy = Math.min(level.base + level.step * Math.min(nr, 12), long * 0.75, room);
+    if (rest) { easy *= level.rest; long *= level.rest; } else if (goal) easy *= 0.75;
+    week.forEach(({ day, type: planned }, i) => {
+      const date = add(monday(from), nr * 7 + day);
+      // Pause: am Tag vor und nach dem Challenge-Lauf, dazu die erste Einheit der Woche danach
+      if (date < from || date > race || rest && !i || [...goals.values()].some(d => Math.abs(daysBetween(d, date)) <= 1)) return;
+      if (goal && planned === 'lang') return;
+      const type = planned !== 'lang' && (rest || goal || planned === 'intervall' && nr < 3) ? 'locker' : planned;
+      plan.sessions.push({ date, type, km: half(type === 'lang' ? long : easy * SESSIONS[type].share) });
+    });
+    if (goal) plan.sessions.push({ date: goal, type: 'ziel', km: ziel });
+  }
+  if (!goals.size) throw Error('In dieser Challenge ist kein Monat mehr offen.');
+  return cleanPlan(plan);
+}
+
+// Erster Challenge-Lauf und der längste Lauf davor. `tight`: Mit der üblichen Steigerung reicht der Aufbau bis dahin nicht.
+export function firstGoal(plan) {
+  const goal = plan.sessions.find(s => s.type === 'ziel');
+  if (!goal) return null;
+  const before = Math.max(plan.longest, ...plan.sessions.filter(s => s.date < goal.date).map(s => s.km));
+  const usual = plan.longest + MAX_LONG_STEP * Math.max(0, weekCount(plan.from, goal.date) - 2);
+  return { date: goal.date, km: goal.km, before, tight: Math.min(before, usual) < goal.km * 0.7 };
+}
+
+// Phase einer Woche im Monatsplan: Aufbau bis zum ersten Challenge-Lauf, danach Form halten
+function monthlyPhase(sessions, key) {
+  const goals = sessions.filter(s => s.type === 'ziel').map(s => monday(s.date));
+  return { phase: goals.includes(key) ? 'Challenge' : goals.length && key < goals[0] ? 'Aufbau' : 'Form halten', recovery: goals.includes(add(key, -7)) && !goals.includes(key) };
+}
+
 // Kennzahlen für die Vorschau. `short`: Die Zeit reicht nicht für die üblichen langen Läufe.
 export function planSummary(plan) {
   const total = weekCount(plan.from, plan.race), weeks = Array(total).fill(0);
   for (const s of plan.sessions) if (s.type !== 'rennen') weeks[weekCount(plan.from, s.date) - 1] += s.km;
-  const long = Math.max(0, ...plan.sessions.filter(s => s.type === 'lang').map(s => s.km)), usual = GOALS[plan.goal].long[LEVELS[plan.level].rank];
-  return { weeks: total, perWeek: plan.days.length, peak: Math.max(...weeks), long, usual, short: long < usual * 0.9 };
+  const long = Math.max(0, ...plan.sessions.filter(s => s.type === 'lang' || s.type === 'ziel').map(s => s.km)), usual = GOALS[plan.goal].long[LEVELS[plan.level].rank];
+  return { weeks: total, perWeek: plan.days.length, peak: Math.max(...weeks), long, usual, short: !isMonthly(plan) && long < usual * 0.9 };
 }
 
 // Ordnet eigene Läufe den Einheiten einer Woche zu: erst der gleiche Tag (mindestens 60 % der Distanz),
-// dann höchstens zwei Tage daneben (mindestens 75 %). Der Zieltag zählt nur am Tag selbst und ganz.
+// dann höchstens zwei Tage daneben (mindestens 75 %). Ein Challenge-Lauf zählt nur ganz, der Zieltag zusätzlich nur am Tag selbst.
 function matchSessions(sessions, runs) {
   const days = new Map(), done = new Map();
   for (const r of runs) days.set(r.date, (days.get(r.date) || 0) + r.km);
   const take = (s, date) => { done.set(s, round2(days.get(date))); days.delete(date); };
-  for (const s of sessions) if (days.get(s.date) >= s.km * (s.type === 'rennen' ? 0.995 : 0.6)) take(s, s.date);
+  for (const s of sessions) if (days.get(s.date) >= s.km * (s.type === 'rennen' || s.type === 'ziel' ? 0.995 : 0.6)) take(s, s.date);
   // Ähnlichste Paare zuerst, damit ein langer Lauf nicht für die kurze Einheit am Vortag zählt
   const pairs = sessions.filter(s => !done.has(s) && s.type !== 'rennen').flatMap(s => [...days]
-    .filter(([date, sum]) => Math.abs(daysBetween(date, s.date)) <= 2 && sum >= s.km * 0.75)
+    .filter(([date, sum]) => Math.abs(daysBetween(date, s.date)) <= 2 && sum >= s.km * (s.type === 'ziel' ? 0.995 : 0.75))
     .map(([date, sum]) => ({ s, date, gap: Math.abs(sum - s.km) }))).sort((x, y) => x.gap - y.gap);
   for (const { s, date } of pairs) if (!done.has(s) && days.has(date)) take(s, date);
   return done;
@@ -666,11 +730,11 @@ function matchSessions(sessions, runs) {
 export function planWeeks(plan, runs = [], ref = today()) {
   const total = weekCount(plan.from, plan.race), first = monday(plan.from);
   const all = plan.sessions.map((s, index) => ({ ...s, index }));
-  const past = runs.filter(r => r.date >= plan.from && r.date <= ref);
+  const past = runs.filter(r => r.date >= plan.from && r.date <= ref), monthly = isMonthly(plan);
   return Array.from({ length: total }, (_, nr) => {
     const key = add(first, nr * 7), inWeek = x => monday(x.date) === key;
     const sessions = all.filter(inWeek), mine = past.filter(inWeek), done = matchSessions(sessions, mine);
-    const { phase, recovery } = planPhase(nr, total, plan.goal);
+    const { phase, recovery } = monthly ? monthlyPhase(plan.sessions, key) : planPhase(nr, total, plan.goal);
     return {
       key, nr: nr + 1, phase, recovery,
       planned: round2(sessions.reduce((s, x) => s + x.km, 0)), actual: round2(mine.reduce((s, r) => s + r.km, 0)),
@@ -697,11 +761,17 @@ export function planForecast(challenge, weeks, runs, uid, ref = today()) {
 
 // Vorschlag für einen Plan zur Challenge, null wenn bis zu ihrem Ende keine vier Wochen mehr bleiben.
 // Dauert sie länger, als ein Plan gehen kann, bleibt der Zieltag (`race`) leer.
+// monthly: Der Plan braucht jeden Monat einen langen Lauf und entsteht mit createMonthlyPlan.
 export function planForChallenge(challenge, ref = today()) {
   if (challenge.to < add(monday(ref), (MIN_WEEKS - 1) * 7)) return null;
   const latest = add(monday(challenge.to), -(MIN_WEEKS - 1) * 7), wanted = challenge.from < latest ? challenge.from : latest;
   const from = wanted < ref ? ref : wanted;
   const goal = challenge.minKm ? Object.keys(GOALS).find(k => GOALS[k].km >= challenge.minKm * 0.995) || 'm' : null;
+  if (challenge.kind === 'months' && challenge.minKm) {
+    // Acht Wochen Vorlauf, soweit bis zum Beginn der Challenge Zeit ist
+    const early = add(challenge.from, -56), begin = early > ref ? early : ref, last = add(monday(begin), MAX_MONTHLY_WEEKS * 7 - 1);
+    return { goal, from: begin < from ? begin : from, race: challenge.to < last ? challenge.to : last, monthly: true };
+  }
   return { goal, from, race: weekCount(from, challenge.to) > MAX_WEEKS ? '' : challenge.to };
 }
 
